@@ -1,5 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 
+export const maxDuration = 60;
+
 const ALLOWED_MODEL_RE = /^[a-zA-Z0-9._-]+$/;
 
 function getServerGeminiKeys(): string[] {

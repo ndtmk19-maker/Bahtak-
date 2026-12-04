@@ -2089,6 +2089,38 @@ function isAbruptlyTruncated(text: string): boolean {
   return true;
 }
 
+/**
+ * إذا توقف البث في منتصف جملة أو كلمة (مثل: «وشركات الت»)، نقصّ الجزء المبتور الأخير
+ * ونرجع إلى آخر جملة مكتملة بنقطة أو علامة ترقيم قبل إلحاق التكملة.
+ */
+function trimIncompleteTrailingSentence(text: string): string {
+  const trimmed = (text || '').trim();
+  if (!trimmed || !isAbruptlyTruncated(trimmed)) return trimmed;
+
+  const lines = trimmed.split('\n');
+  const lastLine = lines[lines.length - 1]?.trim() || '';
+  // لا نمسّ العناوين أو الجداول أو سطور الهوامش
+  if (!lastLine || lastLine.startsWith('|') || /^[\^\[\(]?\d+/.test(lastLine)) return trimmed;
+
+  // البحث عن آخر علامة نهاية جملة مكتملة داخل السطر الأخير
+  const lastStopInLine = Math.max(
+    lastLine.lastIndexOf('.'),
+    lastLine.lastIndexOf('؟'),
+    lastLine.lastIndexOf('!'),
+  );
+  if (lastStopInLine >= 15) {
+    lines[lines.length - 1] = lastLine.slice(0, lastStopInLine + 1).trim();
+    return lines.join('\n').trim();
+  }
+
+  // إذا كان السطر الأخير كله جملة مبتورة قصيرة، نحذفه بالكامل إذا سبقته أسطر مكتملة
+  if (lines.length > 1) {
+    lines.pop();
+    return lines.join('\n').trim();
+  }
+  return trimmed;
+}
+
 function stripContinuationDuplicateHeader(text: string, missingMatalib?: { title: string }[]): string {
   const lines = splitInlineStructuralHeadings(cleanSection(text).replace(/\r\n/g, '\n')).split('\n');
   const mbRe = new RegExp(`^(?:(?:(?:ال)?مبحث|فصل|محور)\\s+(?:${ARABIC_ORD_PATTERN}|\\d+)|(?:Chapitre|Chapter)\\s+[0-9IVXLCDMivxlcdm]+)(?:[\\s:\\-–—\\.\\(/]|$)`, 'i');
@@ -2510,7 +2542,7 @@ export async function generateResearch(o: GenerateOptions): Promise<string> {
           );
           const cleanCont = stripContinuationDuplicateHeader(contRaw, missingMatalib);
           if (cleanCont) {
-            const baseText = trimTrailingEmptyMatlabStub(verifiedMbText) || mb.title;
+            const baseText = trimIncompleteTrailingSentence(trimTrailingEmptyMatlabStub(verifiedMbText)) || mb.title;
             verifiedMbText = sanitizeMabhathOutput(`${baseText}\n\n${cleanCont}`, mb);
           }
         } catch (errCont) {
@@ -2536,7 +2568,7 @@ export async function generateResearch(o: GenerateOptions): Promise<string> {
               );
               const cleanRetry = stripContinuationDuplicateHeader(retryRaw, [targetMt]);
               if (cleanRetry) {
-                const baseText = trimTrailingEmptyMatlabStub(verifiedMbText) || mb.title;
+                const baseText = trimIncompleteTrailingSentence(trimTrailingEmptyMatlabStub(verifiedMbText)) || mb.title;
                 verifiedMbText = sanitizeMabhathOutput(`${baseText}\n\n${cleanRetry}`, mb);
               }
             } catch (errRetry) {
