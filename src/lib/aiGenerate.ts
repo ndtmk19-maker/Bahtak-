@@ -2447,8 +2447,11 @@ export async function generateResearch(o: GenerateOptions): Promise<string> {
       });
 
       let verifiedMbText = sanitizeMabhathOutput(rawMbText, mb);
-      // حارس اكتمال المبحث: إذا رجع نصاً مبتوراً قصيراً جداً، نعيد المحاولة مرة واحدة بمفتاح/نموذج آخر
-      const minMabhathWords = Math.max(55, expectedMatalib.length * 35);
+      // حارس اكتمال المبحث: التأكد من أن المبحث ليس مبتوراً أو مختصراً أكثر من اللازم
+      const isFullPaper = (cfg.minMatlabWords || 0) >= 300;
+      const minMabhathWords = isFullPaper
+        ? Math.max(180, expectedMatalib.length * Math.round((cfg.minMatlabWords || 400) * 0.55))
+        : Math.max(55, expectedMatalib.length * 35);
       if (countWords(verifiedMbText) < minMabhathWords) {
         console.warn(`Mabhath ${idx} completeness guard triggered (${countWords(verifiedMbText)} words < ${minMabhathWords}), retrying...`);
         if (o.provider === 'gemini') rotateSystemGeminiKey();
@@ -2548,9 +2551,12 @@ export async function generateResearch(o: GenerateOptions): Promise<string> {
     : Promise.resolve('');
 
   const hasValidReferencesSection = (text: string): boolean => {
-    const hasHeading = /(?:قائمة\s+المصادر\s+والمراجع|المصادر\s+والمراجع|Bibliographie|Références|References|Bibliography)/i.test(text);
-    const refItems = text.match(/(?:^|\n)\s*(?:\[\d+\]|\d+[\.\)])\s+\S+/g) || [];
-    return hasHeading && refItems.length >= 2;
+    const headingMatch = text.match(/(?:قائمة\s+المصادر\s+والمراجع|المصادر\s+والمراجع|Bibliographie|Références|References|Bibliography)/i);
+    if (!headingMatch || typeof headingMatch.index !== 'number') return false;
+    const refsSlice = text.slice(headingMatch.index);
+    const refItems = refsSlice.match(/(?:^|\n)\s*(?:\[\d+\]|\d+[\.\)])\s+\S+/g) || [];
+    const minRefsRequired = Math.min(6, Math.max(5, (cfg.maxRefs || 8) - 2));
+    return refItems.length >= minRefsRequired;
   };
 
   // مهمة الخاتمة والمراجع مع حارس اكتمال يضمن وجود الخاتمة وقائمة المصادر والمراجع
@@ -2604,10 +2610,9 @@ export async function generateResearch(o: GenerateOptions): Promise<string> {
         });
         const cleanRefs = (refsRaw || '').replace(/^```[a-zA-Z]*\n?/, '').replace(/```$/, '').trim();
         if (cleanRefs) {
-          const strippedOldHeading = concResult
-            .replace(/\n\s*(?:#+\s*)?(?:قائمة\s+المصادر\s+والمراجع|المصادر\s+والمراجع|Bibliographie|References)\s*:?\s*$/i, '')
-            .trim();
-          concResult = `${strippedOldHeading}\n\n${cleanRefs}`;
+          const refsStartIdx = concResult.search(/\n\s*(?:#+\s*)?(?:قائمة\s+المصادر\s+والمراجع|المصادر\s+والمراجع|Bibliographie|Références|References|Bibliography)\s*:?\s*(?:\n|$)/i);
+          const baseWithoutPartialRefs = refsStartIdx >= 0 ? concResult.slice(0, refsStartIdx).trim() : concResult.trim();
+          concResult = `${baseWithoutPartialRefs}\n\n${cleanRefs}`;
         }
       } catch (errRefs) {
         console.warn('References recovery failed:', errRefs);
