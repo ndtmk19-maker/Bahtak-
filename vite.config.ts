@@ -29,6 +29,7 @@ export default defineConfig(({ mode }) => {
       react(),
       tailwindcss(),
       slideImagesPlugin(env),
+      geminiProxyPlugin(env),
       figmaSiteConfiguration(siteConfiguration),
       figmaErrorOverlayReplay(),
       figmaReactRefreshBoundaryFallback(),
@@ -744,6 +745,28 @@ function figmaLinkedPackageSourcemaps(): Plugin {
       })
       delete map.sourceRoot
       return { code: code.replace(sourceMappingUrl, ''), map }
+    },
+  }
+}
+
+function geminiProxyPlugin(env?: Record<string, string>): Plugin {
+  if (env?.GEMINI_API_KEYS && !process.env.GEMINI_API_KEYS) {
+    process.env.GEMINI_API_KEYS = env.GEMINI_API_KEYS
+  }
+  if (env?.GEMINI_API_KEY && !process.env.GEMINI_API_KEY) {
+    process.env.GEMINI_API_KEY = env.GEMINI_API_KEY
+  }
+  return {
+    name: 'gemini-api-proxy',
+    configureServer(server) {
+      server.middlewares.use('/api/gemini', async (req, res, next) => {
+        try {
+          const mod = await server.ssrLoadModule('/api/gemini.ts')
+          await mod.default(req, res)
+        } catch (err) {
+          next(err)
+        }
+      })
     },
   }
 }

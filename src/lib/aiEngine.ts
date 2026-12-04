@@ -1,6 +1,13 @@
 // @ts-nocheck
 // محرك التوليد الأكاديمي بالذكاء الاصطناعي — الإعدادات والتعليمات (Prompts) وعملاء البث اللحظي
-import { getEffectiveGeminiKey, rotateSystemGeminiKey } from './aiKeys';
+import { getEffectiveGeminiKey, getSystemKeyOffset, isUsingSystemKey, rotateSystemGeminiKey } from './aiKeys';
+
+function getGeminiProxyEndpoint() {
+    if (typeof window !== 'undefined' && (window.location.protocol === 'capacitor:' || window.location.protocol === 'file:')) {
+        return 'https://www.bahtek.site/api/gemini';
+    }
+    return '/api/gemini';
+}
 
 // النماذج الرسمية النشطة وفائقة السرعة في Google Gemini API (تم التحقق منها بنجاح 200 OK)
 var FAST_GEMINI_MODELS = [
@@ -337,12 +344,29 @@ async function fetchGeminiStreamWithFallback(apiKey, prompt, onChunk, config) {
 
 // دالة البث اللحظي لـ Gemini عبر Server-Sent Events (SSE) مع محلل متين
 async function callGeminiStreaming(apiKey, model, prompt, onChunk, temperature, maxTokens) {
-    var url = 'https://generativelanguage.googleapis.com/v1beta/models/' + model + ':streamGenerateContent?alt=sse&key=' + encodeURIComponent(apiKey);
+    var useServerProxy = isUsingSystemKey(apiKey);
+    var url = useServerProxy
+        ? getGeminiProxyEndpoint()
+        : 'https://generativelanguage.googleapis.com/v1beta/models/' + model + ':streamGenerateContent?alt=sse&key=' + encodeURIComponent(apiKey);
 
     var genConfig = {
         temperature: typeof temperature === 'number' ? temperature : 0.35,
         maxOutputTokens: maxTokens || 4096
     };
+
+    var payload = {
+        contents: [
+            {
+                parts: [{ text: prompt }]
+            }
+        ],
+        generationConfig: genConfig
+    };
+    if (useServerProxy) {
+        payload.model = model;
+        payload.stream = true;
+        payload.keyOffset = getSystemKeyOffset();
+    }
 
     var controller = new AbortController();
     var timeoutId = setTimeout(function() {
@@ -353,14 +377,7 @@ async function callGeminiStreaming(apiKey, model, prompt, onChunk, temperature, 
         var res = await fetch(url, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-                contents: [
-                    {
-                        parts: [{ text: prompt }]
-                    }
-                ],
-                generationConfig: genConfig
-            }),
+            body: JSON.stringify(payload),
             signal: controller.signal
         });
 
@@ -465,11 +482,24 @@ async function callGeminiStreaming(apiKey, model, prompt, onChunk, temperature, 
 
 // استدعاء Gemini غير تدفقي كاحتياطي
 async function callGeminiDirect(apiKey, model, prompt, temperature, maxTokens) {
-    var url = 'https://generativelanguage.googleapis.com/v1beta/models/' + model + ':generateContent?key=' + encodeURIComponent(apiKey);
+    var useServerProxy = isUsingSystemKey(apiKey);
+    var url = useServerProxy
+        ? getGeminiProxyEndpoint()
+        : 'https://generativelanguage.googleapis.com/v1beta/models/' + model + ':generateContent?key=' + encodeURIComponent(apiKey);
     var genConfig = {
         temperature: typeof temperature === 'number' ? temperature : 0.35,
         maxOutputTokens: maxTokens || 4096
     };
+
+    var payload = {
+        contents: [{ parts: [{ text: prompt }] }],
+        generationConfig: genConfig
+    };
+    if (useServerProxy) {
+        payload.model = model;
+        payload.stream = false;
+        payload.keyOffset = getSystemKeyOffset();
+    }
 
     var controller = new AbortController();
     var timer = setTimeout(function() { controller.abort(); }, 35000);
@@ -478,10 +508,7 @@ async function callGeminiDirect(apiKey, model, prompt, temperature, maxTokens) {
         var res = await fetch(url, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-                contents: [{ parts: [{ text: prompt }] }],
-                generationConfig: genConfig
-            }),
+            body: JSON.stringify(payload),
             signal: controller.signal
         });
 
