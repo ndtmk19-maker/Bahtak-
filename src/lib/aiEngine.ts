@@ -33,9 +33,9 @@ var LENGTH_CONFIGS = {
         minMatlabWords: 400,
         conclusionWords: 320,
         maxRefs: 8,
-        introMaxTokens: 4096,
-        mabhathMaxTokens: 4800,
-        conclusionMaxTokens: 4096
+        introMaxTokens: 6000,
+        mabhathMaxTokens: 8192,
+        conclusionMaxTokens: 6000
     },
     'medium': {
         label: 'متوسط (8 إلى 12 صفحة)',
@@ -47,9 +47,9 @@ var LENGTH_CONFIGS = {
         minMatlabWords: 420,
         conclusionWords: 380,
         maxRefs: 10,
-        introMaxTokens: 4800,
-        mabhathMaxTokens: 6000,
-        conclusionMaxTokens: 4800
+        introMaxTokens: 6400,
+        mabhathMaxTokens: 8192,
+        conclusionMaxTokens: 6400
     },
     'giant': {
         label: 'موسع (12 إلى 16 صفحة)',
@@ -61,9 +61,9 @@ var LENGTH_CONFIGS = {
         minMatlabWords: 450,
         conclusionWords: 470,
         maxRefs: 12,
-        introMaxTokens: 5600,
-        mabhathMaxTokens: 7400,
-        conclusionMaxTokens: 5600
+        introMaxTokens: 7000,
+        mabhathMaxTokens: 8192,
+        conclusionMaxTokens: 7000
     },
     'huge': {
         label: 'مطول جداً (20 إلى 25 صفحة)',
@@ -75,9 +75,9 @@ var LENGTH_CONFIGS = {
         minMatlabWords: 480,
         conclusionWords: 570,
         maxRefs: 12,
-        introMaxTokens: 6400,
+        introMaxTokens: 8192,
         mabhathMaxTokens: 8192,
-        conclusionMaxTokens: 6400
+        conclusionMaxTokens: 8192
     }
 };
 
@@ -1127,8 +1127,9 @@ export function buildMabhathPrompt(plan, mb, targetWordsPerMb, cfg, caseStudyReq
     (otherMabahith ? 'بقية مباحث البحث (للتكامل فقط — ممنوع تكرار محاورها أو إعادة كتابة مطالبها هنا):\n' + otherMabahith + '\n' : '') +
     'جميع المطالب المطلوب كتابتها كاملة داخل هذا المبحث (' + mtCount + ' مطالب بالضبط):\n' + matalibList + '\n\n' +
     'معيار الطول والحجم المطلوب:\n' +
-    '- الطول الإجمالي المطلوب لهذا المبحث كاملاً بجميع مطالبه الـ ' + mtCount + ' هو: حوالي ' + effectiveMbWords + ' كلمة (أي نحو ' + perMatlabWords + ' كلمة متوازنة لكل مطلب دون إطالة مفرطة في الأول والثاني تؤدي لاختصار أو حذف: ' + lastMatlabTitle + ').\n' +
+    '- الحد الأدنى المطلوب لهذا المبحث كاملاً بجميع مطالبه الـ ' + mtCount + ' هو على الأقل ' + effectiveMbWords + ' كلمة (وأكثر متى استلزم استيفاء الشرح والتحليل، بمعدل لا يقل عن ' + perMatlabWords + ' كلمة لكل مطلب دون اختصار أو حذف: ' + lastMatlabTitle + ').\n' +
     '- لكل مطلب: اكتب ' + cfg.matlabParagraphs + '، مع إحالات وهوامش توثيقية حقيقية.\n' +
+    '- القاعدة الحاسمة: لا تتوقف عند رقم معين إذا لم تكتمل الفكرة؛ يجب إتمام جميع المطالب كاملةً حتى آخر جملة وقسم الهوامش دون بتر أو توقف في منتصف الجمل.\n' +
     '- لا يقل متن أي مطلب عن ' + minMatlabWords + ' كلمة (ما يملأ صفحة A4 تقريباً)، وتجنب الفقرات القصيرة جداً (أقل من 70 كلمة) والجمل المبتورة؛ الإطالة تكون بالتحليل والأمثلة والمناقشة لا بالحشو والتكرار.\n\n' +
     buildVisualsGuide(1, true) + '\n\n' +
     'الشروط الصارمة:\n' +

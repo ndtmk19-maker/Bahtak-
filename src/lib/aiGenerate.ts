@@ -2005,6 +2005,7 @@ export function sanitizeMabhathOutput(
 export function findMissingMatalibIndices(
   mabhathText: string,
   expectedMatalib: { title: string }[],
+  minCharsPerMatlab = 20,
 ): number[] {
   const count = expectedMatalib?.length || 0;
   if (count === 0) return [];
@@ -2073,9 +2074,19 @@ export function findMissingMatalibIndices(
   const missing: number[] = [];
   for (let k = 0; k < count; k++) {
     const chars = sectionBodies.get(k) || 0;
-    if (chars < 20) missing.push(k);
+    if (chars < minCharsPerMatlab) missing.push(k);
   }
   return missing;
+}
+
+function isAbruptlyTruncated(text: string): boolean {
+  const trimmed = (text || '').trim();
+  if (!trimmed) return true;
+  const lastLine = trimmed.split('\n').map((l) => l.trim()).filter(Boolean).pop() || '';
+  if (!lastLine) return true;
+  // ينتهي بعلامة ترقيم مكتملة أو رقم صفحة أو جدول
+  if (/[.؟!…»"\)\]\d|]$/.test(lastLine)) return false;
+  return true;
 }
 
 function stripContinuationDuplicateHeader(text: string, missingMatalib?: { title: string }[]): string {
@@ -2440,7 +2451,10 @@ export async function generateResearch(o: GenerateOptions): Promise<string> {
       const perMb = customMabahith
         ? Math.max(300, Math.round((cfg.mabahithWords * mbMatalibCount) / totalMatalibCount))
         : Math.round(cfg.mabahithWords / (p.mabahith.length || 1));
-      const dynamicMaxTokens = Math.min(8192, Math.max(cfg.mabhathMaxTokens, expectedMatalib.length * 1400));
+      const isFullPaper = (cfg.minMatlabWords || 0) >= 300;
+      const dynamicMaxTokens = isFullPaper
+        ? 8192
+        : Math.min(8192, Math.max(cfg.mabhathMaxTokens, expectedMatalib.length * 1400));
       const rawMbText = await call(withAddendum(buildMabhathPrompt(p, mb, perMb, cfg, hasCaseStudy, currentLang)), t.onChunk, {
         temperature: 0.35,
         maxTokens: dynamicMaxTokens,
@@ -2448,7 +2462,6 @@ export async function generateResearch(o: GenerateOptions): Promise<string> {
 
       let verifiedMbText = sanitizeMabhathOutput(rawMbText, mb);
       // حارس اكتمال المبحث: التأكد من أن المبحث ليس مبتوراً أو مختصراً أكثر من اللازم
-      const isFullPaper = (cfg.minMatlabWords || 0) >= 300;
       const minMabhathWords = isFullPaper
         ? Math.max(180, expectedMatalib.length * Math.round((cfg.minMatlabWords || 400) * 0.55))
         : Math.max(55, expectedMatalib.length * 35);
@@ -2469,7 +2482,14 @@ export async function generateResearch(o: GenerateOptions): Promise<string> {
           console.warn(`Mabhath ${idx} retry failed:`, errMbRetry);
         }
       }
-      let missingIndices = findMissingMatalibIndices(verifiedMbText, expectedMatalib);
+      const minCharsGuard = isFullPaper ? 240 : 20;
+      let missingIndices = findMissingMatalibIndices(verifiedMbText, expectedMatalib, minCharsGuard);
+      if (isFullPaper && expectedMatalib.length > 0 && isAbruptlyTruncated(verifiedMbText)) {
+        const lastIdx = expectedMatalib.length - 1;
+        if (!missingIndices.includes(lastIdx)) {
+          missingIndices.push(lastIdx);
+        }
+      }
 
       if (missingIndices.length > 0 && expectedMatalib.length > 0) {
         const missingMatalib = missingIndices.map((k) => expectedMatalib[k]).filter(Boolean);
@@ -2498,7 +2518,7 @@ export async function generateResearch(o: GenerateOptions): Promise<string> {
         }
 
         // تحقق ثانٍ: إذا بقي أي مطلب ناقص بعد الاستكمال الأول (مثلاً بسبب حد الحصة أو توقف جزئي)، نعيد المحاولة له منفرداً مع تدوير المفتاح
-        missingIndices = findMissingMatalibIndices(verifiedMbText, expectedMatalib);
+        missingIndices = findMissingMatalibIndices(verifiedMbText, expectedMatalib, minCharsGuard);
         if (missingIndices.length > 0) {
           if (o.provider === 'gemini') rotateSystemGeminiKey();
           await waitMs(1200);
@@ -2511,7 +2531,7 @@ export async function generateResearch(o: GenerateOptions): Promise<string> {
                 null,
                 {
                   temperature: 0.3,
-                  maxTokens: 2000,
+                  maxTokens: 4096,
                 },
               );
               const cleanRetry = stripContinuationDuplicateHeader(retryRaw, [targetMt]);
