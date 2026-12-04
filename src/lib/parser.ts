@@ -159,6 +159,41 @@ export function splitInlineList(text) {
         return null;
     }
 
+function splitTopLevelCommaList(restPart: string): string[] | null {
+    const trimmed = restPart.trim();
+    if (!trimmed || trimmed.length > 200) return null;
+    // إذا احتوى النص على أكثر من جملة تفصلها نقطة أو علامة استفهام، فهو فقرة نثرية وليس قائمة
+    if (/[.؟!]\s+\S/.test(trimmed)) return null;
+
+    const parts: string[] = [];
+    let current = '';
+    let parenDepth = 0;
+
+    for (let i = 0; i < trimmed.length; i++) {
+        const ch = trimmed[i];
+        if (ch === '(' || ch === '«') parenDepth++;
+        else if ((ch === ')' || ch === '»') && parenDepth > 0) parenDepth--;
+
+        if (parenDepth === 0 && (ch === ',' || ch === '،' || ch === '؛') && /\s/.test(trimmed[i + 1] || '')) {
+            const item = current.trim().replace(/^[-*•–—\s]+/, '');
+            if (item) parts.push(item);
+            current = '';
+            continue;
+        }
+        current += ch;
+    }
+    const last = current.trim().replace(/^[-*•–—\s]+/, '');
+    if (last) parts.push(last);
+
+    if (parts.length < 2 || parts.length > 10) return null;
+    // يجب أن تكون جميع العناصر قصيرة وموجزة كعناصر تعداد حقيقية وليست جملاً سردية طويلة
+    const allShortItems = parts.every((p) => {
+        const words = p.split(/\s+/).filter(Boolean).length;
+        return p.length <= 70 && words <= 8;
+    });
+    return allShortItems ? parts : null;
+}
+
     // أ) فحص وجود تمهيد صريح للقائمة مثل "ومن أهمها:" أو "عناصرها ما يلي:"
     const introMatch = text.match(LIST_INTRO_REGEX);
     if (introMatch) {
@@ -171,8 +206,8 @@ export function splitInlineList(text) {
             if (subSplit && subSplit.length > 0) {
                 return [introPart, ...subSplit];
             } else {
-                const commaItems = restPart.split(/[,،؛]\s+/).map(p => p.trim().replace(/^[-*•–—\s]+/, '')).filter(p => p.length > 0);
-                if (commaItems.length >= 2) {
+                const commaItems = splitTopLevelCommaList(restPart);
+                if (commaItems && commaItems.length >= 2) {
                     return [introPart, ...commaItems.map(ci => `• ${ci}`)];
                 }
             }
