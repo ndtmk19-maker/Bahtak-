@@ -9,6 +9,7 @@ import {
   buildMissingMatalibPrompt,
   buildCaseStudyPrompt,
   buildConclusionPrompt,
+  buildReferencesPrompt,
   cleanIntroText,
   fetchAiText,
 } from './aiEngine';
@@ -2395,10 +2396,38 @@ export async function generateResearch(o: GenerateOptions): Promise<string> {
       throw err;
     },
   };
-  const taskIntro = call(withAddendum(buildIntroPrompt(p, cfg, caseCompany, hasCaseStudy, currentLang)), tIntro.onChunk, {
-    temperature: 0.35,
-    maxTokens: cfg.introMaxTokens,
-  }).then(tIntro.done, tIntro.fail);
+  const minIntroWords = Math.max(40, Math.min(75, Math.round((cfg.introWords || 200) * 0.25)));
+  const taskIntro = (async () => {
+    let cleaned = '';
+    let lastIntroErr: unknown = null;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        if (attempt > 0) {
+          if (o.provider === 'gemini') rotateSystemGeminiKey();
+          await waitMs(900);
+        }
+        const raw = await call(withAddendum(buildIntroPrompt(p, cfg, caseCompany, hasCaseStudy, currentLang)), attempt === 0 ? tIntro.onChunk : null, {
+          temperature: 0.35,
+          maxTokens: cfg.introMaxTokens,
+        });
+        const candidate = cleanIntroText(raw, currentLang);
+        if (countWords(candidate) > countWords(cleaned)) {
+          cleaned = candidate;
+        }
+        if (countWords(cleaned) >= minIntroWords) {
+          break;
+        }
+        console.warn(`Intro completeness guard triggered (${countWords(cleaned)} words < ${minIntroWords}), retrying...`);
+      } catch (err) {
+        lastIntroErr = err;
+        console.warn(`Intro attempt ${attempt + 1} failed:`, err);
+      }
+    }
+    if (!cleaned.trim() && lastIntroErr) {
+      return tIntro.fail(lastIntroErr);
+    }
+    return tIntro.done(cleaned);
+  })();
 
   // مهام المباحث بالتوازي مع تحقق واستكمال آلي للمطالب الناقصة عند انقطاع البث أو اختصار النموذج
   const totalMatalibCount = p.mabahith.reduce((acc, m) => acc + Math.max(1, m.matalib?.length || 0), 0) || 1;
@@ -2418,6 +2447,25 @@ export async function generateResearch(o: GenerateOptions): Promise<string> {
       });
 
       let verifiedMbText = sanitizeMabhathOutput(rawMbText, mb);
+      // حارس اكتمال المبحث: إذا رجع نصاً مبتوراً قصيراً جداً، نعيد المحاولة مرة واحدة بمفتاح/نموذج آخر
+      const minMabhathWords = Math.max(55, expectedMatalib.length * 35);
+      if (countWords(verifiedMbText) < minMabhathWords) {
+        console.warn(`Mabhath ${idx} completeness guard triggered (${countWords(verifiedMbText)} words < ${minMabhathWords}), retrying...`);
+        if (o.provider === 'gemini') rotateSystemGeminiKey();
+        await waitMs(900);
+        try {
+          const retryMbRaw = await call(withAddendum(buildMabhathPrompt(p, mb, perMb, cfg, hasCaseStudy, currentLang)), t.onChunk, {
+            temperature: 0.35,
+            maxTokens: dynamicMaxTokens,
+          });
+          const retryVerified = sanitizeMabhathOutput(retryMbRaw, mb);
+          if (countWords(retryVerified) > countWords(verifiedMbText)) {
+            verifiedMbText = retryVerified;
+          }
+        } catch (errMbRetry) {
+          console.warn(`Mabhath ${idx} retry failed:`, errMbRetry);
+        }
+      }
       let missingIndices = findMissingMatalibIndices(verifiedMbText, expectedMatalib);
 
       if (missingIndices.length > 0 && expectedMatalib.length > 0) {
@@ -2499,14 +2547,74 @@ export async function generateResearch(o: GenerateOptions): Promise<string> {
       })()
     : Promise.resolve('');
 
-  // مهمة الخاتمة والمراجع مع إرجاء زمني خفيف
+  const hasValidReferencesSection = (text: string): boolean => {
+    const hasHeading = /(?:قائمة\s+المصادر\s+والمراجع|المصادر\s+والمراجع|Bibliographie|Références|References|Bibliography)/i.test(text);
+    const refItems = text.match(/(?:^|\n)\s*(?:\[\d+\]|\d+[\.\)])\s+\S+/g) || [];
+    return hasHeading && refItems.length >= 2;
+  };
+
+  // مهمة الخاتمة والمراجع مع حارس اكتمال يضمن وجود الخاتمة وقائمة المصادر والمراجع
   const tConc = track('conclusion', (v) => (conclusion = v));
   const taskConc = (async () => {
     await waitMs(350 * (p.mabahith.length + (hasCaseStudy ? 2 : 1)));
-    return call(withAddendum(buildConclusionPrompt(p, cfg, caseCompany, hasCaseStudy, currentLang)), tConc.onChunk, {
-      temperature: 0.35,
-      maxTokens: cfg.conclusionMaxTokens,
-    }).then(tConc.done, tConc.fail);
+    const minConcWords = Math.max(45, Math.min(80, Math.round((cfg.conclusionWords || 150) * 0.25)));
+    let concResult = '';
+    let lastConcErr: unknown = null;
+
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        if (attempt > 0) {
+          if (o.provider === 'gemini') rotateSystemGeminiKey();
+          await waitMs(900);
+        }
+        const rawConc = await call(
+          withAddendum(buildConclusionPrompt(p, cfg, caseCompany, hasCaseStudy, currentLang)),
+          attempt === 0 ? tConc.onChunk : null,
+          {
+            temperature: 0.35,
+            maxTokens: cfg.conclusionMaxTokens,
+          },
+        );
+        if (countWords(rawConc) > countWords(concResult)) {
+          concResult = rawConc;
+        }
+        if (countWords(concResult) >= minConcWords) {
+          break;
+        }
+        console.warn(`Conclusion completeness guard triggered (${countWords(concResult)} words < ${minConcWords}), retrying...`);
+      } catch (err) {
+        lastConcErr = err;
+        console.warn(`Conclusion attempt ${attempt + 1} failed:`, err);
+      }
+    }
+
+    if (!concResult.trim() && lastConcErr) {
+      return tConc.fail(lastConcErr);
+    }
+
+    // حارس اكتمال قائمة المصادر والمراجع: إذا سقطت المراجع بسبب انقطاع التوكنز أو نسيان النموذج، نولدها فوراً ونلحقها
+    if (!hasValidReferencesSection(concResult)) {
+      console.warn('References completeness guard triggered: generating missing references list...');
+      if (o.provider === 'gemini') rotateSystemGeminiKey();
+      await waitMs(600);
+      try {
+        const refsRaw = await call(buildReferencesPrompt(p, cfg, currentLang), null, {
+          temperature: 0.25,
+          maxTokens: 2500,
+        });
+        const cleanRefs = (refsRaw || '').replace(/^```[a-zA-Z]*\n?/, '').replace(/```$/, '').trim();
+        if (cleanRefs) {
+          const strippedOldHeading = concResult
+            .replace(/\n\s*(?:#+\s*)?(?:قائمة\s+المصادر\s+والمراجع|المصادر\s+والمراجع|Bibliographie|References)\s*:?\s*$/i, '')
+            .trim();
+          concResult = `${strippedOldHeading}\n\n${cleanRefs}`;
+        }
+      } catch (errRefs) {
+        console.warn('References recovery failed:', errRefs);
+      }
+    }
+
+    return tConc.done(concResult);
   })();
 
   // تنفيذ جميع الأقسام بالتوازي التام

@@ -33,9 +33,9 @@ var LENGTH_CONFIGS = {
         minMatlabWords: 400,
         conclusionWords: 320,
         maxRefs: 8,
-        introMaxTokens: 2000,
-        mabhathMaxTokens: 4200,
-        conclusionMaxTokens: 1800
+        introMaxTokens: 4096,
+        mabhathMaxTokens: 4800,
+        conclusionMaxTokens: 4096
     },
     'medium': {
         label: 'متوسط (8 إلى 12 صفحة)',
@@ -47,9 +47,9 @@ var LENGTH_CONFIGS = {
         minMatlabWords: 420,
         conclusionWords: 380,
         maxRefs: 10,
-        introMaxTokens: 2500,
-        mabhathMaxTokens: 5800,
-        conclusionMaxTokens: 2200
+        introMaxTokens: 4800,
+        mabhathMaxTokens: 6000,
+        conclusionMaxTokens: 4800
     },
     'giant': {
         label: 'موسع (12 إلى 16 صفحة)',
@@ -61,9 +61,9 @@ var LENGTH_CONFIGS = {
         minMatlabWords: 450,
         conclusionWords: 470,
         maxRefs: 12,
-        introMaxTokens: 3200,
-        mabhathMaxTokens: 7200,
-        conclusionMaxTokens: 2800
+        introMaxTokens: 5600,
+        mabhathMaxTokens: 7400,
+        conclusionMaxTokens: 5600
     },
     'huge': {
         label: 'مطول جداً (20 إلى 25 صفحة)',
@@ -75,9 +75,9 @@ var LENGTH_CONFIGS = {
         minMatlabWords: 480,
         conclusionWords: 570,
         maxRefs: 12,
-        introMaxTokens: 4000,
+        introMaxTokens: 6400,
         mabhathMaxTokens: 8192,
-        conclusionMaxTokens: 3500
+        conclusionMaxTokens: 6400
     }
 };
 
@@ -468,9 +468,13 @@ async function callGeminiStreaming(apiKey, model, prompt, onChunk, temperature, 
             }
         }
 
-        // إذا تعذر البث بالكامل لأي سبب، نطلب النص عبر generateContent المباشر
-        if (!accumulated.trim()) {
-            return await callGeminiDirect(apiKey, model, prompt, temperature, maxTokens);
+        // إذا تعذر البث بالكامل أو انقطع عند بضعة أحرف فقط، نطلب النص عبر generateContent المباشر
+        if (accumulated.trim().length < 25) {
+            var directFallback = await callGeminiDirect(apiKey, model, prompt, temperature, maxTokens);
+            if (directFallback && directFallback.trim().length > accumulated.trim().length) {
+                if (typeof onChunk === 'function') onChunk(directFallback, directFallback);
+                return directFallback;
+            }
         }
 
         return accumulated;
@@ -987,8 +991,11 @@ export function cleanIntroText(txt, lang) {
         var matchProb = body.match(probRegexes[i]);
         if (matchProb && typeof matchProb.index === 'number') {
             var endPos = matchProb.index + matchProb[0].length;
-            body = body.substring(0, endPos).trim();
-            break;
+            // لا نقصّ المقدمة إذا ظهر التساؤل مبكراً جداً قبل اكتمال فقرات التمهيد
+            if (endPos >= 140 && (i < 2 || endPos >= body.length * 0.45)) {
+                body = body.substring(0, endPos).trim();
+                break;
+            }
         }
     }
 
@@ -1389,6 +1396,54 @@ export function buildConclusionPrompt(plan, cfg, caseStudyCompany, caseStudyRequ
     'رابعاً: المواقع والمنصات الرسمية:\n' +
     '[9] الهيئة أو المنظمة، عنوان التقرير، الرابط وتاريخ الاطلاع.\n\n' +
     'لا تضع أي نصوص ترحيبية أو اعتذارية خارج هذا الهيكل.';
+}
+
+// توليد قائمة المصادر والمراجع بشكل مستقل كحارس اكتمال إذا سقطت من الخاتمة
+export function buildReferencesPrompt(plan, cfg, lang) {
+    var isFr = lang === 'fr';
+    var isEn = lang === 'en';
+    var mbTitlesSummary = (plan.mabahith || []).map(function(m){ return m.title; }).join(' — ');
+    var maxRefs = (cfg && cfg.maxRefs) ? cfg.maxRefs : 10;
+
+    if (isFr) {
+        return "Tu es un professeur d'université. Rédige UNIQUEMENT la bibliographie académique complète et structurée pour cette recherche :\n" +
+        "Titre : " + plan.title + "\n" +
+        "Chapitres : " + mbTitlesSummary + "\n\n" +
+        "Exigences :\n" +
+        "- Entre 8 et " + maxRefs + " références fiables et réalistes.\n" +
+        "- Commence immédiatement par :\nBibliographie :\n" +
+        "I. Ouvrages généraux et spécialisés :\n[1] ...\n" +
+        "II. Articles de revues scientifiques :\n[5] ...\n" +
+        "III. Thèses et mémoires universitaires :\n[8] ...\n" +
+        "IV. Rapports officiels :\n[9] ...\n" +
+        "Ne mets ni conclusion ni texte introductif, uniquement la bibliographie.";
+    }
+
+    if (isEn) {
+        return "You are a university professor. Write ONLY the complete, categorized academic reference list for this paper:\n" +
+        "Title: " + plan.title + "\n" +
+        "Chapters: " + mbTitlesSummary + "\n\n" +
+        "Requirements:\n" +
+        "- Between 8 and " + maxRefs + " credible academic references.\n" +
+        "- Start immediately with:\nReferences:\n" +
+        "1. Books and Monographs:\n[1] ...\n" +
+        "2. Peer-Reviewed Journal Articles:\n[5] ...\n" +
+        "3. Dissertations and Theses:\n[8] ...\n" +
+        "4. Institutional Reports:\n[9] ...\n" +
+        "Output ONLY the reference list with no extra text.";
+    }
+
+    return "أنت بروفيسور أكاديمي. اكتب فقط «قائمة المصادر والمراجع» الأكاديمية الكاملة والمصنفة للبحث التالي (دون إعادة كتابة الخاتمة):\n" +
+    "عنوان البحث: " + plan.title + "\n" +
+    "محاور البحث: " + mbTitlesSummary + "\n\n" +
+    "الشروط:\n" +
+    "- من 8 إلى " + maxRefs + " مراجع أكاديمية رصينة ومتصلة بموضوع البحث.\n" +
+    "- ابدأ السطر الأول مباشرة بـ:\nقائمة المصادر والمراجع:\n" +
+    "أولاً: الكتب والمؤلفات:\n[1] اسم المؤلف، عنوان الكتاب، دار النشر، مكان النشر، سنة النشر.\n[2] ...\n[3] ...\n[4] ...\n" +
+    "ثانياً: المجلات والدوريات العلمية المحكمة:\n[5] اسم الباحث، عنوان المقال، اسم المجلة، المجلد، العدد، السنة، الصفحات.\n[6] ...\n[7] ...\n" +
+    "ثالثاً: الرسائل والأطروحات الجامعية:\n[8] اسم الباحث، عنوان الأطروحة، الكلية، الجامعة، السنة.\n" +
+    "رابعاً: المواقع والمنصات الرسمية:\n[9] الهيئة أو المنظمة، عنوان التقرير، الرابط وتاريخ الاطلاع.\n\n" +
+    "اكتب قائمة المصادر والمراجع فقط دون أي مقدمات أو خاتمة.";
 }
 
 export { LENGTH_CONFIGS, buildFallbackPlan, getDistinctFallbackMatalib };
