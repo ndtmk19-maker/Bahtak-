@@ -303,7 +303,7 @@ function buildGeminiGenConfig(model, temperature, maxTokens, allowThinkingConfig
         temperature: typeof temperature === 'number' ? temperature : 0.35,
         maxOutputTokens: maxTokens || 4096
     };
-    if (allowThinkingConfig && /flash/i.test(model || '') && !THINKING_CONFIG_UNSUPPORTED[model]) {
+    if (allowThinkingConfig && /flash/i.test(model || '') && !/lite/i.test(model || '') && !THINKING_CONFIG_UNSUPPORTED[model]) {
         genConfig.thinkingConfig = { thinkingBudget: 0 };
     }
     return genConfig;
@@ -311,7 +311,11 @@ function buildGeminiGenConfig(model, temperature, maxTokens, allowThinkingConfig
 
 function isThinkingConfigRejection(err) {
     var msg = String((err && err.message) || '').toLowerCase();
-    return msg.indexOf('[400]') !== -1 && msg.indexOf('thinking') !== -1;
+    return msg.indexOf('[400]') !== -1 && (
+        msg.indexOf('thinking') !== -1 ||
+        msg.indexOf('invalid argument') !== -1 ||
+        msg.indexOf('invalid_argument') !== -1
+    );
 }
 
 // استدعاء Google Gemini مع البث اللحظي والتجاوز التلقائي الذكي عند الضغط
@@ -320,6 +324,7 @@ async function fetchGeminiStreamWithFallback(apiKey, prompt, onChunk, config) {
     var temp = typeof config.temperature === 'number' ? config.temperature : 0.35;
     var maxTokens = config.maxTokens || 4096;
     var onFinish = typeof config.onFinish === 'function' ? config.onFinish : null;
+    var wantsStream = typeof onChunk === 'function';
 
     var currentKey = getEffectiveGeminiKey(apiKey);
     var models = FAST_GEMINI_MODELS.slice();
@@ -333,12 +338,15 @@ async function fetchGeminiStreamWithFallback(apiKey, prompt, onChunk, config) {
 
         try {
             var streamRes;
+            var invoke = wantsStream
+                ? function() { return callGeminiStreaming(currentKey, m, prompt, onChunk, temp, maxTokens, onFinish); }
+                : function() { return callGeminiDirect(currentKey, m, prompt, temp, maxTokens, onFinish); };
             try {
-                streamRes = await callGeminiStreaming(currentKey, m, prompt, onChunk, temp, maxTokens, onFinish);
+                streamRes = await invoke();
             } catch (eThinking) {
                 if (!isThinkingConfigRejection(eThinking) || THINKING_CONFIG_UNSUPPORTED[m]) throw eThinking;
                 THINKING_CONFIG_UNSUPPORTED[m] = true;
-                streamRes = await callGeminiStreaming(currentKey, m, prompt, onChunk, temp, maxTokens, onFinish);
+                streamRes = await invoke();
             }
             if (streamRes && streamRes.trim()) {
                 return streamRes;
