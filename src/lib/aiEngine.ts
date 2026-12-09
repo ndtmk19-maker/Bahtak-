@@ -1,6 +1,6 @@
 // @ts-nocheck
 // محرك التوليد الأكاديمي بالذكاء الاصطناعي — الإعدادات والتعليمات (Prompts) وعملاء البث اللحظي
-import { getEffectiveGeminiKey, getSystemKeyOffset, isUsingSystemKey, rotateSystemGeminiKey } from './aiKeys';
+import { getEffectiveGeminiKey, isUsingSystemKey, nextSystemKeyOffset, rotateSystemGeminiKey } from './aiKeys';
 
 function getGeminiProxyEndpoint() {
     if (typeof window !== 'undefined' && (window.location.protocol === 'capacitor:' || window.location.protocol === 'file:')) {
@@ -357,10 +357,10 @@ async function fetchGeminiStreamWithFallback(apiKey, prompt, onChunk, config) {
                 throw new Error('رمز الـ API الخاص بـ Google Gemini غير صالح. يرجى التأكد من صحة المفتاح.');
             }
 
-            // إذا كان خطأ تجاوز الحصة المؤقت (429)، نقوم بتدوير المفتاح وتجربة البديل
-            if (msg.includes('429') || msg.includes('quota') || msg.includes('resource_exhausted')) {
+            // إذا كان خطأ تجاوز الحصة المؤقت (429) أو انقطاع البث قبل الاكتمال، نقوم بتدوير المفتاح وتجربة البديل
+            if (msg.includes('429') || msg.includes('quota') || msg.includes('resource_exhausted') || msg.includes('prematurely') || msg.includes('finishreason')) {
                 currentKey = rotateSystemGeminiKey();
-                await new Promise(function(resolve) { setTimeout(resolve, 600); });
+                await new Promise(function(resolve) { setTimeout(resolve, 400); });
             }
 
             continue;
@@ -400,7 +400,7 @@ async function callGeminiStreaming(apiKey, model, prompt, onChunk, temperature, 
     if (useServerProxy) {
         payload.model = model;
         payload.stream = true;
-        payload.keyOffset = getSystemKeyOffset();
+        payload.keyOffset = nextSystemKeyOffset();
     }
 
     var controller = new AbortController();
@@ -494,12 +494,22 @@ async function callGeminiStreaming(apiKey, model, prompt, onChunk, temperature, 
             consumeEventJson(extractEventJson(buffer));
         }
 
-        // إذا تعذر البث بالكامل أو انقطع عند بضعة أحرف فقط، نطلب النص عبر generateContent المباشر
-        if (accumulated.trim().length < 25) {
-            var directFallback = await callGeminiDirect(apiKey, model, prompt, temperature, maxTokens, onFinish);
+        // إذا تعذر البث بالكامل أو انقطع الاتصال قبل وصول إشارة النهاية (finishReason)
+        if (accumulated.trim().length < 25 || !finishReason) {
+            var directFallback = await callGeminiDirect(
+                useServerProxy ? rotateSystemGeminiKey() : apiKey,
+                model,
+                prompt,
+                temperature,
+                maxTokens,
+                onFinish
+            );
             if (directFallback && directFallback.trim().length > accumulated.trim().length) {
                 if (typeof onChunk === 'function') onChunk(directFallback, directFallback);
                 return directFallback;
+            }
+            if (!finishReason) {
+                throw new Error('Gemini stream ended prematurely without finishReason (' + model + ')');
             }
         }
 
@@ -526,7 +536,7 @@ async function callGeminiDirect(apiKey, model, prompt, temperature, maxTokens, o
     if (useServerProxy) {
         payload.model = model;
         payload.stream = false;
-        payload.keyOffset = getSystemKeyOffset();
+        payload.keyOffset = nextSystemKeyOffset();
     }
 
     var controller = new AbortController();
