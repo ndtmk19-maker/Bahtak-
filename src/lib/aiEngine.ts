@@ -303,7 +303,7 @@ function buildGeminiGenConfig(model, temperature, maxTokens, allowThinkingConfig
         temperature: typeof temperature === 'number' ? temperature : 0.35,
         maxOutputTokens: maxTokens || 4096
     };
-    if (allowThinkingConfig && /flash/i.test(model || '') && !/lite/i.test(model || '') && !THINKING_CONFIG_UNSUPPORTED[model]) {
+    if (allowThinkingConfig && /flash/i.test(model || '') && !THINKING_CONFIG_UNSUPPORTED[model]) {
         genConfig.thinkingConfig = { thinkingBudget: 0 };
     }
     return genConfig;
@@ -340,7 +340,7 @@ async function fetchGeminiStreamWithFallback(apiKey, prompt, onChunk, config) {
             var streamRes;
             var invoke = wantsStream
                 ? function() { return callGeminiStreaming(currentKey, m, prompt, onChunk, temp, maxTokens, onFinish); }
-                : function() { return callGeminiDirect(currentKey, m, prompt, temp, maxTokens, onFinish); };
+                : function() { return callGeminiDirect(currentKey, m, prompt, temp, maxTokens, onFinish, false); };
             try {
                 streamRes = await invoke();
             } catch (eThinking) {
@@ -516,12 +516,12 @@ async function callGeminiStreaming(apiKey, model, prompt, onChunk, temperature, 
 }
 
 // استدعاء Gemini غير تدفقي كاحتياطي
-async function callGeminiDirect(apiKey, model, prompt, temperature, maxTokens, onFinish) {
+async function callGeminiDirect(apiKey, model, prompt, temperature, maxTokens, onFinish, allowThinking) {
     var useServerProxy = isUsingSystemKey(apiKey);
     var url = useServerProxy
         ? getGeminiProxyEndpoint()
         : 'https://generativelanguage.googleapis.com/v1beta/models/' + model + ':generateContent?key=' + encodeURIComponent(apiKey);
-    var genConfig = buildGeminiGenConfig(model, temperature, maxTokens, true);
+    var genConfig = buildGeminiGenConfig(model, temperature, maxTokens, allowThinking !== false);
 
     var payload = {
         contents: [{ parts: [{ text: prompt }] }],
