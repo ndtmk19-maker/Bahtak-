@@ -11,11 +11,10 @@ function getGeminiProxyEndpoint() {
 
 // النماذج الرسمية النشطة وفائقة السرعة في Google Gemini API (تم التحقق منها بنجاح 200 OK)
 var FAST_GEMINI_MODELS = [
+    'gemini-flash-lite-latest',
     'gemini-3.5-flash-lite',
-    'gemini-3.5-flash',
-    'gemini-3.8-flash',
-    'gemini-3.7-flash',
-    'gemini-3.6-flash'
+    'gemini-3.1-flash-lite',
+    'gemini-3.5-flash'
 ];
 
 // مصفوفة المعايرة الهندسية لحجم البحث وعدد الصفحات المتولدة.
@@ -303,7 +302,7 @@ function buildGeminiGenConfig(model, temperature, maxTokens, allowThinkingConfig
         temperature: typeof temperature === 'number' ? temperature : 0.35,
         maxOutputTokens: maxTokens || 4096
     };
-    if (allowThinkingConfig && /flash/i.test(model || '') && !THINKING_CONFIG_UNSUPPORTED[model]) {
+    if (allowThinkingConfig && /flash/i.test(model || '') && !/lite/i.test(model || '') && !THINKING_CONFIG_UNSUPPORTED[model]) {
         genConfig.thinkingConfig = { thinkingBudget: 0 };
     }
     return genConfig;
