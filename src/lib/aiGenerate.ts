@@ -2753,7 +2753,7 @@ export async function generateResearch(o: GenerateOptions): Promise<string> {
           console.warn(`Mabhath ${idx} retry failed:`, errMbRetry);
         }
       }
-      const minCharsGuard = isFullPaper ? 120 : 20;
+      const minCharsGuard = isFullPaper ? 60 : 20;
       // إذا نفدت الرموز في منتصف جملة أو صف جدول أو هامش، نقصّ البقايا المبتورة قبل فحص المطالب الناقصة
       // حتى يُستكمل المطلب الأخير نظيفاً بدلاً من بقاء نص مقطوع
       if (mbFinish === 'MAX_TOKENS' || isAbruptlyTruncated(verifiedMbText)) {

@@ -28,14 +28,6 @@ export function getSystemKeyOffset(): number {
 }
 
 /**
- * توزيع الطلبات المتوازية بالتناوب على المفاتيح السبعة لتفادي الضغط على مفتاح واحد
- */
-export function nextSystemKeyOffset(): number {
-  activeKeyOffset = (activeKeyOffset + 1) % 1000;
-  return activeKeyOffset;
-}
-
-/**
  * عدد المفاتيح النشطة في النظام على الخادم
  */
 export function getSystemKeysCount(): number {

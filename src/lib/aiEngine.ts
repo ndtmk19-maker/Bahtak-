@@ -1,6 +1,6 @@
 // @ts-nocheck
 // محرك التوليد الأكاديمي بالذكاء الاصطناعي — الإعدادات والتعليمات (Prompts) وعملاء البث اللحظي
-import { getEffectiveGeminiKey, isUsingSystemKey, nextSystemKeyOffset, rotateSystemGeminiKey } from './aiKeys';
+import { getEffectiveGeminiKey, getSystemKeyOffset, isUsingSystemKey, rotateSystemGeminiKey } from './aiKeys';
 
 function getGeminiProxyEndpoint() {
     if (typeof window !== 'undefined' && (window.location.protocol === 'capacitor:' || window.location.protocol === 'file:')) {
@@ -303,7 +303,7 @@ function buildGeminiGenConfig(model, temperature, maxTokens, allowThinkingConfig
         temperature: typeof temperature === 'number' ? temperature : 0.35,
         maxOutputTokens: maxTokens || 4096
     };
-    if (allowThinkingConfig && /flash/i.test(model || '') && !/lite/i.test(model || '') && !THINKING_CONFIG_UNSUPPORTED[model]) {
+    if (allowThinkingConfig && /flash/i.test(model || '') && !THINKING_CONFIG_UNSUPPORTED[model]) {
         genConfig.thinkingConfig = { thinkingBudget: 0 };
     }
     return genConfig;
@@ -311,11 +311,7 @@ function buildGeminiGenConfig(model, temperature, maxTokens, allowThinkingConfig
 
 function isThinkingConfigRejection(err) {
     var msg = String((err && err.message) || '').toLowerCase();
-    return msg.indexOf('[400]') !== -1 && (
-        msg.indexOf('thinking') !== -1 ||
-        msg.indexOf('invalid argument') !== -1 ||
-        msg.indexOf('invalid_argument') !== -1
-    );
+    return msg.indexOf('[400]') !== -1 && msg.indexOf('thinking') !== -1;
 }
 
 // استدعاء Google Gemini مع البث اللحظي والتجاوز التلقائي الذكي عند الضغط
@@ -324,11 +320,9 @@ async function fetchGeminiStreamWithFallback(apiKey, prompt, onChunk, config) {
     var temp = typeof config.temperature === 'number' ? config.temperature : 0.35;
     var maxTokens = config.maxTokens || 4096;
     var onFinish = typeof config.onFinish === 'function' ? config.onFinish : null;
-    var wantsStream = typeof onChunk === 'function';
 
     var currentKey = getEffectiveGeminiKey(apiKey);
-    // نعطي الأولوية القصوى لـ gemini-3.5-flash-lite (تجربة مفتاحين سريعين قبل الانتقال للنماذج الأبطأ)
-    var models = ['gemini-3.5-flash-lite'].concat(FAST_GEMINI_MODELS);
+    var models = FAST_GEMINI_MODELS.slice();
     var lastErr = null;
 
     for (var i = 0; i < models.length; i++) {
@@ -338,19 +332,16 @@ async function fetchGeminiStreamWithFallback(apiKey, prompt, onChunk, config) {
         }
 
         try {
-            var resText;
-            var invoke = wantsStream
-                ? function() { return callGeminiStreaming(currentKey, m, prompt, onChunk, temp, maxTokens, onFinish); }
-                : function() { return callGeminiDirect(currentKey, m, prompt, temp, maxTokens, onFinish); };
+            var streamRes;
             try {
-                resText = await invoke();
+                streamRes = await callGeminiStreaming(currentKey, m, prompt, onChunk, temp, maxTokens, onFinish);
             } catch (eThinking) {
                 if (!isThinkingConfigRejection(eThinking) || THINKING_CONFIG_UNSUPPORTED[m]) throw eThinking;
                 THINKING_CONFIG_UNSUPPORTED[m] = true;
-                resText = await invoke();
+                streamRes = await callGeminiStreaming(currentKey, m, prompt, onChunk, temp, maxTokens, onFinish);
             }
-            if (resText && resText.trim()) {
-                return resText;
+            if (streamRes && streamRes.trim()) {
+                return streamRes;
             }
         } catch (err) {
             console.warn('⚠️ تعذر النموذج (' + m + ')، التحويل التلقائي للبديل:', err.message);
@@ -362,25 +353,23 @@ async function fetchGeminiStreamWithFallback(apiKey, prompt, onChunk, config) {
                 throw new Error('رمز الـ API الخاص بـ Google Gemini غير صالح. يرجى التأكد من صحة المفتاح.');
             }
 
-            // تدوير المفتاح عند الضغط أو انقطاع البث أو انتهاء المهلة
-            if (msg.includes('429') || msg.includes('quota') || msg.includes('resource_exhausted') || msg.includes('prematurely') || msg.includes('finishreason') || msg.includes('abort') || msg.includes('timeout')) {
+            // إذا كان خطأ تجاوز الحصة المؤقت (429)، نقوم بتدوير المفتاح وتجربة البديل
+            if (msg.includes('429') || msg.includes('quota') || msg.includes('resource_exhausted')) {
                 currentKey = rotateSystemGeminiKey();
-                await new Promise(function(resolve) { setTimeout(resolve, 250); });
+                await new Promise(function(resolve) { setTimeout(resolve, 600); });
             }
 
             continue;
         }
     }
 
-    // محاولة أخيرة عبر الاتصال المباشر غير التدفقي إذا كان الاستدعاء تدفقياً
-    if (wantsStream) {
-        for (var j = 0; j < FAST_GEMINI_MODELS.length; j++) {
-            try {
-                var directRes = await callGeminiDirect(currentKey, FAST_GEMINI_MODELS[j], prompt, temp, maxTokens, onFinish);
-                if (directRes && directRes.trim()) return directRes;
-            } catch (eDirect) {
-                lastErr = eDirect;
-            }
+    // محاولة أخيرة عبر الاتصال المباشر غير التدفقي
+    for (var j = 0; j < models.length; j++) {
+        try {
+            var directRes = await callGeminiDirect(currentKey, models[j], prompt, temp, maxTokens, onFinish);
+            if (directRes && directRes.trim()) return directRes;
+        } catch (eDirect) {
+            lastErr = eDirect;
         }
     }
 
@@ -407,13 +396,13 @@ async function callGeminiStreaming(apiKey, model, prompt, onChunk, temperature, 
     if (useServerProxy) {
         payload.model = model;
         payload.stream = true;
-        payload.keyOffset = nextSystemKeyOffset();
+        payload.keyOffset = getSystemKeyOffset();
     }
 
     var controller = new AbortController();
     var timeoutId = setTimeout(function() {
         controller.abort();
-    }, 14000); // مهلة كافية لبدء البث السريع دون تجميد طويل
+    }, 60000); // مهلة كافية 60 ثانية
 
     try {
         var res = await fetch(url, {
@@ -478,31 +467,8 @@ async function callGeminiStreaming(apiKey, model, prompt, onChunk, temperature, 
                 .trim();
         };
 
-        var STREAM_IDLE_MS = 4000;
-        var streamStalled = false;
         while (true) {
-            var idleTimer = null;
-            var r;
-            try {
-                r = await Promise.race([
-                    reader.read(),
-                    new Promise(function(_, reject) {
-                        idleTimer = setTimeout(function() {
-                            reject(new Error('STREAM_IDLE_TIMEOUT'));
-                        }, STREAM_IDLE_MS);
-                    })
-                ]);
-            } catch (idleErr) {
-                if (idleErr && idleErr.message === 'STREAM_IDLE_TIMEOUT') {
-                    streamStalled = true;
-                    try { reader.cancel(); } catch (eCancel) {}
-                    try { controller.abort(); } catch (eAbort) {}
-                    break;
-                }
-                throw idleErr;
-            } finally {
-                if (idleTimer) clearTimeout(idleTimer);
-            }
+            var r = await reader.read();
             if (r.done) break;
 
             buffer += decoder.decode(r.value, { stream: true });
@@ -524,22 +490,12 @@ async function callGeminiStreaming(apiKey, model, prompt, onChunk, temperature, 
             consumeEventJson(extractEventJson(buffer));
         }
 
-        // إذا تعذر البث بالكامل أو تجمد لأكثر من 4 ثوانٍ أو انقطع قبل وصول إشارة النهاية (finishReason)
-        if (streamStalled || accumulated.trim().length < 25 || !finishReason) {
-            var directFallback = await callGeminiDirect(
-                useServerProxy ? rotateSystemGeminiKey() : apiKey,
-                model,
-                prompt,
-                temperature,
-                maxTokens,
-                onFinish
-            );
+        // إذا تعذر البث بالكامل أو انقطع عند بضعة أحرف فقط، نطلب النص عبر generateContent المباشر
+        if (accumulated.trim().length < 25) {
+            var directFallback = await callGeminiDirect(apiKey, model, prompt, temperature, maxTokens, onFinish);
             if (directFallback && directFallback.trim().length > accumulated.trim().length) {
                 if (typeof onChunk === 'function') onChunk(directFallback, directFallback);
                 return directFallback;
-            }
-            if (streamStalled || !finishReason) {
-                throw new Error('Gemini stream ended prematurely without finishReason (' + model + ')');
             }
         }
 
@@ -566,11 +522,11 @@ async function callGeminiDirect(apiKey, model, prompt, temperature, maxTokens, o
     if (useServerProxy) {
         payload.model = model;
         payload.stream = false;
-        payload.keyOffset = nextSystemKeyOffset();
+        payload.keyOffset = getSystemKeyOffset();
     }
 
     var controller = new AbortController();
-    var timer = setTimeout(function() { controller.abort(); }, 22000);
+    var timer = setTimeout(function() { controller.abort(); }, 35000);
 
     try {
         var res = await fetch(url, {
@@ -641,31 +597,8 @@ async function fetchOpenAiStreamWithFallback(apiKey, endpoint, model, prompt, on
         var buffer = '';
         var openAiFinish = '';
 
-        var STREAM_IDLE_MS = 4000;
-        var streamStalled = false;
         while (true) {
-            var idleTimer = null;
-            var r;
-            try {
-                r = await Promise.race([
-                    reader.read(),
-                    new Promise(function(_, reject) {
-                        idleTimer = setTimeout(function() {
-                            reject(new Error('STREAM_IDLE_TIMEOUT'));
-                        }, STREAM_IDLE_MS);
-                    })
-                ]);
-            } catch (idleErr) {
-                if (idleErr && idleErr.message === 'STREAM_IDLE_TIMEOUT') {
-                    streamStalled = true;
-                    try { reader.cancel(); } catch (eCancel) {}
-                    try { controller.abort(); } catch (eAbort) {}
-                    break;
-                }
-                throw idleErr;
-            } finally {
-                if (idleTimer) clearTimeout(idleTimer);
-            }
+            var r = await reader.read();
             if (r.done) break;
 
             buffer += decoder.decode(r.value, { stream: true });

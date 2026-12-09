@@ -114,8 +114,7 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
       `key=${encodeURIComponent(key)}`;
 
     const controller = new AbortController();
-    // مهلة قصيرة لبدء استجابة الخادم (Headers) حتى لا يتجمد الطلب 60 ثانية على مفتاح بطيء أو معلق
-    const timeoutId = setTimeout(() => controller.abort(), stream ? 9000 : 18000);
+    const timeoutId = setTimeout(() => controller.abort(), stream ? 60000 : 35000);
 
     try {
       const upstream = await fetch(upstreamUrl, {
@@ -160,7 +159,6 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
         res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
         res.setHeader("Cache-Control", "no-cache, no-transform");
         res.setHeader("Connection", "keep-alive");
-        res.setHeader("X-Accel-Buffering", "no");
 
         if (!upstream.body) {
           const text = await upstream.text();
@@ -169,29 +167,9 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
         }
 
         const reader = upstream.body.getReader();
-        const STREAM_IDLE_MS = 4000;
         try {
           while (true) {
-            let idleTimer: ReturnType<typeof setTimeout> | null = null;
-            let chunkRes: ReadableStreamReadResult<Uint8Array>;
-            try {
-              chunkRes = await Promise.race([
-                reader.read(),
-                new Promise<never>((_, reject) => {
-                  idleTimer = setTimeout(() => reject(new Error("STREAM_IDLE_TIMEOUT")), STREAM_IDLE_MS);
-                }),
-              ]);
-            } catch (idleErr: any) {
-              if (idleErr?.message === "STREAM_IDLE_TIMEOUT") {
-                reader.cancel().catch(() => {});
-                controller.abort();
-                break;
-              }
-              throw idleErr;
-            } finally {
-              if (idleTimer) clearTimeout(idleTimer);
-            }
-            const { done, value } = chunkRes;
+            const { done, value } = await reader.read();
             if (done) break;
             if (value) {
               res.write(Buffer.from(value));
