@@ -114,7 +114,8 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
       `key=${encodeURIComponent(key)}`;
 
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), stream ? 60000 : 35000);
+    // مهلة قصيرة لبدء استجابة الخادم (Headers) حتى لا يتجمد الطلب 60 ثانية على مفتاح بطيء أو معلق
+    const timeoutId = setTimeout(() => controller.abort(), stream ? 9000 : 18000);
 
     try {
       const upstream = await fetch(upstreamUrl, {
@@ -159,6 +160,7 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
         res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
         res.setHeader("Cache-Control", "no-cache, no-transform");
         res.setHeader("Connection", "keep-alive");
+        res.setHeader("X-Accel-Buffering", "no");
 
         if (!upstream.body) {
           const text = await upstream.text();
