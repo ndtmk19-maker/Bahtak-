@@ -324,9 +324,11 @@ async function fetchGeminiStreamWithFallback(apiKey, prompt, onChunk, config) {
     var temp = typeof config.temperature === 'number' ? config.temperature : 0.35;
     var maxTokens = config.maxTokens || 4096;
     var onFinish = typeof config.onFinish === 'function' ? config.onFinish : null;
+    var wantsStream = typeof onChunk === 'function';
 
     var currentKey = getEffectiveGeminiKey(apiKey);
-    var models = FAST_GEMINI_MODELS.slice();
+    // نعطي الأولوية القصوى لـ gemini-3.5-flash-lite (تجربة مفتاحين سريعين قبل الانتقال للنماذج الأبطأ)
+    var models = ['gemini-3.5-flash-lite'].concat(FAST_GEMINI_MODELS);
     var lastErr = null;
 
     for (var i = 0; i < models.length; i++) {
@@ -336,16 +338,19 @@ async function fetchGeminiStreamWithFallback(apiKey, prompt, onChunk, config) {
         }
 
         try {
-            var streamRes;
+            var resText;
+            var invoke = wantsStream
+                ? function() { return callGeminiStreaming(currentKey, m, prompt, onChunk, temp, maxTokens, onFinish); }
+                : function() { return callGeminiDirect(currentKey, m, prompt, temp, maxTokens, onFinish); };
             try {
-                streamRes = await callGeminiStreaming(currentKey, m, prompt, onChunk, temp, maxTokens, onFinish);
+                resText = await invoke();
             } catch (eThinking) {
                 if (!isThinkingConfigRejection(eThinking) || THINKING_CONFIG_UNSUPPORTED[m]) throw eThinking;
                 THINKING_CONFIG_UNSUPPORTED[m] = true;
-                streamRes = await callGeminiStreaming(currentKey, m, prompt, onChunk, temp, maxTokens, onFinish);
+                resText = await invoke();
             }
-            if (streamRes && streamRes.trim()) {
-                return streamRes;
+            if (resText && resText.trim()) {
+                return resText;
             }
         } catch (err) {
             console.warn('⚠️ تعذر النموذج (' + m + ')، التحويل التلقائي للبديل:', err.message);
@@ -357,23 +362,25 @@ async function fetchGeminiStreamWithFallback(apiKey, prompt, onChunk, config) {
                 throw new Error('رمز الـ API الخاص بـ Google Gemini غير صالح. يرجى التأكد من صحة المفتاح.');
             }
 
-            // إذا كان خطأ تجاوز الحصة المؤقت (429) أو انقطاع البث قبل الاكتمال، نقوم بتدوير المفتاح وتجربة البديل
-            if (msg.includes('429') || msg.includes('quota') || msg.includes('resource_exhausted') || msg.includes('prematurely') || msg.includes('finishreason')) {
+            // تدوير المفتاح عند الضغط أو انقطاع البث أو انتهاء المهلة
+            if (msg.includes('429') || msg.includes('quota') || msg.includes('resource_exhausted') || msg.includes('prematurely') || msg.includes('finishreason') || msg.includes('abort') || msg.includes('timeout')) {
                 currentKey = rotateSystemGeminiKey();
-                await new Promise(function(resolve) { setTimeout(resolve, 400); });
+                await new Promise(function(resolve) { setTimeout(resolve, 250); });
             }
 
             continue;
         }
     }
 
-    // محاولة أخيرة عبر الاتصال المباشر غير التدفقي
-    for (var j = 0; j < models.length; j++) {
-        try {
-            var directRes = await callGeminiDirect(currentKey, models[j], prompt, temp, maxTokens, onFinish);
-            if (directRes && directRes.trim()) return directRes;
-        } catch (eDirect) {
-            lastErr = eDirect;
+    // محاولة أخيرة عبر الاتصال المباشر غير التدفقي إذا كان الاستدعاء تدفقياً
+    if (wantsStream) {
+        for (var j = 0; j < FAST_GEMINI_MODELS.length; j++) {
+            try {
+                var directRes = await callGeminiDirect(currentKey, FAST_GEMINI_MODELS[j], prompt, temp, maxTokens, onFinish);
+                if (directRes && directRes.trim()) return directRes;
+            } catch (eDirect) {
+                lastErr = eDirect;
+            }
         }
     }
 
@@ -406,7 +413,7 @@ async function callGeminiStreaming(apiKey, model, prompt, onChunk, temperature, 
     var controller = new AbortController();
     var timeoutId = setTimeout(function() {
         controller.abort();
-    }, 60000); // مهلة كافية 60 ثانية
+    }, 14000); // مهلة كافية لبدء البث السريع دون تجميد طويل
 
     try {
         var res = await fetch(url, {
@@ -540,7 +547,7 @@ async function callGeminiDirect(apiKey, model, prompt, temperature, maxTokens, o
     }
 
     var controller = new AbortController();
-    var timer = setTimeout(function() { controller.abort(); }, 35000);
+    var timer = setTimeout(function() { controller.abort(); }, 22000);
 
     try {
         var res = await fetch(url, {
