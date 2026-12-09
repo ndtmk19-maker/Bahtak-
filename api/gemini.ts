@@ -169,9 +169,29 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
         }
 
         const reader = upstream.body.getReader();
+        const STREAM_IDLE_MS = 4000;
         try {
           while (true) {
-            const { done, value } = await reader.read();
+            let idleTimer: ReturnType<typeof setTimeout> | null = null;
+            let chunkRes: ReadableStreamReadResult<Uint8Array>;
+            try {
+              chunkRes = await Promise.race([
+                reader.read(),
+                new Promise<never>((_, reject) => {
+                  idleTimer = setTimeout(() => reject(new Error("STREAM_IDLE_TIMEOUT")), STREAM_IDLE_MS);
+                }),
+              ]);
+            } catch (idleErr: any) {
+              if (idleErr?.message === "STREAM_IDLE_TIMEOUT") {
+                reader.cancel().catch(() => {});
+                controller.abort();
+                break;
+              }
+              throw idleErr;
+            } finally {
+              if (idleTimer) clearTimeout(idleTimer);
+            }
+            const { done, value } = chunkRes;
             if (done) break;
             if (value) {
               res.write(Buffer.from(value));

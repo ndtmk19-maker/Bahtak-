@@ -478,8 +478,31 @@ async function callGeminiStreaming(apiKey, model, prompt, onChunk, temperature, 
                 .trim();
         };
 
+        var STREAM_IDLE_MS = 4000;
+        var streamStalled = false;
         while (true) {
-            var r = await reader.read();
+            var idleTimer = null;
+            var r;
+            try {
+                r = await Promise.race([
+                    reader.read(),
+                    new Promise(function(_, reject) {
+                        idleTimer = setTimeout(function() {
+                            reject(new Error('STREAM_IDLE_TIMEOUT'));
+                        }, STREAM_IDLE_MS);
+                    })
+                ]);
+            } catch (idleErr) {
+                if (idleErr && idleErr.message === 'STREAM_IDLE_TIMEOUT') {
+                    streamStalled = true;
+                    try { reader.cancel(); } catch (eCancel) {}
+                    try { controller.abort(); } catch (eAbort) {}
+                    break;
+                }
+                throw idleErr;
+            } finally {
+                if (idleTimer) clearTimeout(idleTimer);
+            }
             if (r.done) break;
 
             buffer += decoder.decode(r.value, { stream: true });
@@ -501,8 +524,8 @@ async function callGeminiStreaming(apiKey, model, prompt, onChunk, temperature, 
             consumeEventJson(extractEventJson(buffer));
         }
 
-        // إذا تعذر البث بالكامل أو انقطع الاتصال قبل وصول إشارة النهاية (finishReason)
-        if (accumulated.trim().length < 25 || !finishReason) {
+        // إذا تعذر البث بالكامل أو تجمد لأكثر من 4 ثوانٍ أو انقطع قبل وصول إشارة النهاية (finishReason)
+        if (streamStalled || accumulated.trim().length < 25 || !finishReason) {
             var directFallback = await callGeminiDirect(
                 useServerProxy ? rotateSystemGeminiKey() : apiKey,
                 model,
@@ -515,7 +538,7 @@ async function callGeminiStreaming(apiKey, model, prompt, onChunk, temperature, 
                 if (typeof onChunk === 'function') onChunk(directFallback, directFallback);
                 return directFallback;
             }
-            if (!finishReason) {
+            if (streamStalled || !finishReason) {
                 throw new Error('Gemini stream ended prematurely without finishReason (' + model + ')');
             }
         }
@@ -618,8 +641,31 @@ async function fetchOpenAiStreamWithFallback(apiKey, endpoint, model, prompt, on
         var buffer = '';
         var openAiFinish = '';
 
+        var STREAM_IDLE_MS = 4000;
+        var streamStalled = false;
         while (true) {
-            var r = await reader.read();
+            var idleTimer = null;
+            var r;
+            try {
+                r = await Promise.race([
+                    reader.read(),
+                    new Promise(function(_, reject) {
+                        idleTimer = setTimeout(function() {
+                            reject(new Error('STREAM_IDLE_TIMEOUT'));
+                        }, STREAM_IDLE_MS);
+                    })
+                ]);
+            } catch (idleErr) {
+                if (idleErr && idleErr.message === 'STREAM_IDLE_TIMEOUT') {
+                    streamStalled = true;
+                    try { reader.cancel(); } catch (eCancel) {}
+                    try { controller.abort(); } catch (eAbort) {}
+                    break;
+                }
+                throw idleErr;
+            } finally {
+                if (idleTimer) clearTimeout(idleTimer);
+            }
             if (r.done) break;
 
             buffer += decoder.decode(r.value, { stream: true });
