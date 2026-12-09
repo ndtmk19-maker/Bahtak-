@@ -2157,6 +2157,43 @@ function stripContinuationDuplicateHeader(text: string, missingMatalib?: { title
   return res;
 }
 
+function removeMatlabSectionsByIndices(text: string, indicesToRemove: number[]): string {
+  if (!text || !indicesToRemove || indicesToRemove.length === 0) return text;
+  const removeSet = new Set(indicesToRemove);
+  const lines = splitInlineStructuralHeadings(text.replace(/\r\n/g, '\n')).split('\n');
+  const matlabArRe = new RegExp(`^(?:(?:ال)?مطلب|فرع)\\s+(${ARABIC_ORD_PATTERN}|\\d+)(?:[\\s:\\-–—\\.\\(/]|$)`, 'i');
+  const matlabLatRe = /^(?:Section|Sous-section|Subsection|Partie|Part)\s*(?:n°|no\.?|numéro|number)?\s*([0-9IVXLCDMivxlcdm]+)(?:[\s:\-–—\.\\(/]|$)/i;
+  const ROMAN_MAP: Record<string, number> = {
+    i: 0, ii: 1, iii: 2, iv: 3, v: 4, vi: 5, vii: 6, viii: 7, ix: 8, x: 9,
+  };
+
+  const out: string[] = [];
+  let skipping = false;
+
+  for (const line of lines) {
+    const stripped = stripHeadingMarkdown(line);
+    const mAr = stripped.match(matlabArRe);
+    const mLat = stripped.match(matlabLatRe);
+
+    if (mAr) {
+      const ordKey = mAr[1].replace(/\s+/g, ' ').trim();
+      const idx = ORDINAL_INDEX_MAP[ordKey] ?? (parseInt(ordKey, 10) - 1);
+      skipping = removeSet.has(idx);
+      if (skipping) continue;
+    } else if (mLat) {
+      const numKey = mLat[1].trim().toLowerCase();
+      const idx = ROMAN_MAP[numKey] !== undefined ? ROMAN_MAP[numKey] : (parseInt(numKey, 10) - 1);
+      skipping = removeSet.has(idx);
+      if (skipping) continue;
+    }
+
+    if (!skipping) {
+      out.push(line);
+    }
+  }
+  return out.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+
 function trimTrailingEmptyMatlabStub(text: string): string {
   const lines = text.replace(/\r\n/g, '\n').split('\n');
   const matlabRe = new RegExp(`^(?:المطلب|مطلب)\\s+${ARABIC_ORD_PATTERN}(?:[\\s:\\-–—\\.\\(]|$)`, 'i');
@@ -2439,7 +2476,8 @@ export async function generateResearch(o: GenerateOptions): Promise<string> {
       throw err;
     },
   };
-  const minIntroWords = Math.max(40, Math.min(75, Math.round((cfg.introWords || 200) * 0.25)));
+  // حارس خفيف للمقدمة: يعيد المحاولة فقط إذا انقطعت عند حرف أو أقل من 20 كلمة
+  const minIntroWords = 20;
   const taskIntro = (async () => {
     let cleaned = '';
     let lastIntroErr: unknown = null;
@@ -2493,14 +2531,12 @@ export async function generateResearch(o: GenerateOptions): Promise<string> {
       });
 
       let verifiedMbText = sanitizeMabhathOutput(rawMbText, mb);
-      // حارس اكتمال المبحث: التأكد من أن المبحث ليس مبتوراً أو مختصراً أكثر من اللازم
-      const minMabhathWords = isFullPaper
-        ? Math.max(180, expectedMatalib.length * Math.round((cfg.minMatlabWords || 400) * 0.55))
-        : Math.max(55, expectedMatalib.length * 35);
+      // حارس خفيف للمبحث: يعيد التوليد فقط إذا تعطل البث وعاد المبحث شبه فارغ (< 80 كلمة)
+      const minMabhathWords = isFullPaper ? 80 : 30;
       if (countWords(verifiedMbText) < minMabhathWords) {
         console.warn(`Mabhath ${idx} completeness guard triggered (${countWords(verifiedMbText)} words < ${minMabhathWords}), retrying...`);
         if (o.provider === 'gemini') rotateSystemGeminiKey();
-        await waitMs(900);
+        await waitMs(700);
         try {
           const retryMbRaw = await call(withAddendum(buildMabhathPrompt(p, mb, perMb, cfg, hasCaseStudy, currentLang)), t.onChunk, {
             temperature: 0.35,
@@ -2514,14 +2550,8 @@ export async function generateResearch(o: GenerateOptions): Promise<string> {
           console.warn(`Mabhath ${idx} retry failed:`, errMbRetry);
         }
       }
-      const minCharsGuard = isFullPaper ? 240 : 20;
+      const minCharsGuard = isFullPaper ? 60 : 20;
       let missingIndices = findMissingMatalibIndices(verifiedMbText, expectedMatalib, minCharsGuard);
-      if (isFullPaper && expectedMatalib.length > 0 && isAbruptlyTruncated(verifiedMbText)) {
-        const lastIdx = expectedMatalib.length - 1;
-        if (!missingIndices.includes(lastIdx)) {
-          missingIndices.push(lastIdx);
-        }
-      }
 
       if (missingIndices.length > 0 && expectedMatalib.length > 0) {
         const missingMatalib = missingIndices.map((k) => expectedMatalib[k]).filter(Boolean);
@@ -2542,7 +2572,8 @@ export async function generateResearch(o: GenerateOptions): Promise<string> {
           );
           const cleanCont = stripContinuationDuplicateHeader(contRaw, missingMatalib);
           if (cleanCont) {
-            const baseText = trimIncompleteTrailingSentence(trimTrailingEmptyMatlabStub(verifiedMbText)) || mb.title;
+            const withoutBrokenDupes = removeMatlabSectionsByIndices(verifiedMbText, missingIndices);
+            const baseText = trimIncompleteTrailingSentence(trimTrailingEmptyMatlabStub(withoutBrokenDupes)) || mb.title;
             verifiedMbText = sanitizeMabhathOutput(`${baseText}\n\n${cleanCont}`, mb);
           }
         } catch (errCont) {
@@ -2568,7 +2599,8 @@ export async function generateResearch(o: GenerateOptions): Promise<string> {
               );
               const cleanRetry = stripContinuationDuplicateHeader(retryRaw, [targetMt]);
               if (cleanRetry) {
-                const baseText = trimIncompleteTrailingSentence(trimTrailingEmptyMatlabStub(verifiedMbText)) || mb.title;
+                const withoutBrokenDupe = removeMatlabSectionsByIndices(verifiedMbText, [mk]);
+                const baseText = trimIncompleteTrailingSentence(trimTrailingEmptyMatlabStub(withoutBrokenDupe)) || mb.title;
                 verifiedMbText = sanitizeMabhathOutput(`${baseText}\n\n${cleanRetry}`, mb);
               }
             } catch (errRetry) {
@@ -2578,7 +2610,10 @@ export async function generateResearch(o: GenerateOptions): Promise<string> {
         }
       }
 
-      return t.done(verifiedMbText || rawMbText);
+      const finalMb = isFullPaper && isAbruptlyTruncated(verifiedMbText)
+        ? trimIncompleteTrailingSentence(verifiedMbText)
+        : verifiedMbText;
+      return t.done(finalMb || rawMbText);
     } catch (err) {
       return t.fail(err);
     }
@@ -2607,15 +2642,14 @@ export async function generateResearch(o: GenerateOptions): Promise<string> {
     if (!headingMatch || typeof headingMatch.index !== 'number') return false;
     const refsSlice = text.slice(headingMatch.index);
     const refItems = refsSlice.match(/(?:^|\n)\s*(?:\[\d+\]|\d+[\.\)])\s+\S+/g) || [];
-    const minRefsRequired = Math.min(6, Math.max(5, (cfg.maxRefs || 8) - 2));
-    return refItems.length >= minRefsRequired;
+    return refItems.length >= 3;
   };
 
-  // مهمة الخاتمة والمراجع مع حارس اكتمال يضمن وجود الخاتمة وقائمة المصادر والمراجع
+  // مهمة الخاتمة والمراجع مع حارس اكتمال خفيف للخاتمة وقائمة المراجع
   const tConc = track('conclusion', (v) => (conclusion = v));
   const taskConc = (async () => {
     await waitMs(350 * (p.mabahith.length + (hasCaseStudy ? 2 : 1)));
-    const minConcWords = Math.max(45, Math.min(80, Math.round((cfg.conclusionWords || 150) * 0.25)));
+    const minConcWords = 25;
     let concResult = '';
     let lastConcErr: unknown = null;
 
