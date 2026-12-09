@@ -11,9 +11,9 @@ function getGeminiProxyEndpoint() {
 
 // النماذج الرسمية النشطة وفائقة السرعة في Google Gemini API (تم التحقق منها بنجاح 200 OK)
 var FAST_GEMINI_MODELS = [
-    'gemini-flash-lite-latest',
-    'gemini-3.5-flash-lite',
     'gemini-3.1-flash-lite',
+    'gemini-3.5-flash-lite',
+    'gemini-flash-lite-latest',
     'gemini-3.5-flash'
 ];
 
@@ -474,8 +474,31 @@ async function callGeminiStreaming(apiKey, model, prompt, onChunk, temperature, 
                 .trim();
         };
 
+        var STREAM_IDLE_MS = 4000;
+        var streamStalled = false;
         while (true) {
-            var r = await reader.read();
+            var idleTimer = null;
+            var r;
+            try {
+                r = await Promise.race([
+                    reader.read(),
+                    new Promise(function(_, reject) {
+                        idleTimer = setTimeout(function() {
+                            reject(new Error('STREAM_IDLE_TIMEOUT'));
+                        }, STREAM_IDLE_MS);
+                    })
+                ]);
+            } catch (idleErr) {
+                if (idleErr && idleErr.message === 'STREAM_IDLE_TIMEOUT') {
+                    streamStalled = true;
+                    try { reader.cancel(); } catch (eCancel) {}
+                    try { controller.abort(); } catch (eAbort) {}
+                    break;
+                }
+                throw idleErr;
+            } finally {
+                if (idleTimer) clearTimeout(idleTimer);
+            }
             if (r.done) break;
 
             buffer += decoder.decode(r.value, { stream: true });
@@ -497,12 +520,22 @@ async function callGeminiStreaming(apiKey, model, prompt, onChunk, temperature, 
             consumeEventJson(extractEventJson(buffer));
         }
 
-        // إذا تعذر البث بالكامل أو انقطع عند بضعة أحرف فقط، نطلب النص عبر generateContent المباشر
-        if (accumulated.trim().length < 25) {
-            var directFallback = await callGeminiDirect(apiKey, model, prompt, temperature, maxTokens, onFinish);
+        // إذا تعذر البث بالكامل أو تجمد لأكثر من 4 ثوانٍ أو انقطع قبل وصول إشارة النهاية (finishReason)
+        if (streamStalled || accumulated.trim().length < 25 || !finishReason) {
+            var directFallback = await callGeminiDirect(
+                useServerProxy ? rotateSystemGeminiKey() : apiKey,
+                model,
+                prompt,
+                temperature,
+                maxTokens,
+                onFinish
+            );
             if (directFallback && directFallback.trim().length > accumulated.trim().length) {
                 if (typeof onChunk === 'function') onChunk(directFallback, directFallback);
                 return directFallback;
+            }
+            if (streamStalled || !finishReason) {
+                throw new Error('Gemini stream ended prematurely without finishReason (' + model + ')');
             }
         }
 
@@ -604,8 +637,31 @@ async function fetchOpenAiStreamWithFallback(apiKey, endpoint, model, prompt, on
         var buffer = '';
         var openAiFinish = '';
 
+        var STREAM_IDLE_MS = 4000;
+        var streamStalled = false;
         while (true) {
-            var r = await reader.read();
+            var idleTimer = null;
+            var r;
+            try {
+                r = await Promise.race([
+                    reader.read(),
+                    new Promise(function(_, reject) {
+                        idleTimer = setTimeout(function() {
+                            reject(new Error('STREAM_IDLE_TIMEOUT'));
+                        }, STREAM_IDLE_MS);
+                    })
+                ]);
+            } catch (idleErr) {
+                if (idleErr && idleErr.message === 'STREAM_IDLE_TIMEOUT') {
+                    streamStalled = true;
+                    try { reader.cancel(); } catch (eCancel) {}
+                    try { controller.abort(); } catch (eAbort) {}
+                    break;
+                }
+                throw idleErr;
+            } finally {
+                if (idleTimer) clearTimeout(idleTimer);
+            }
             if (r.done) break;
 
             buffer += decoder.decode(r.value, { stream: true });

@@ -114,7 +114,7 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
       `key=${encodeURIComponent(key)}`;
 
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), stream ? 60000 : 35000);
+    const timeoutId = setTimeout(() => controller.abort(), stream ? 10000 : 20000);
 
     try {
       const upstream = await fetch(upstreamUrl, {
@@ -135,10 +135,8 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
           lastErrorPayload = { error: { message: errText || upstream.statusText } };
         }
 
-        // Rotate on quota/rate-limit, invalid/revoked key, or transient server error.
-        // A 400 is only key-specific when Google reports an invalid key; other 400s (bad
-        // generationConfig, unsupported option) fail identically on every key, so return
-        // immediately and let the client adjust instead of burning time on every key.
+        // Rotate on key-specific errors (429/403/401/invalid-key 400) or 500/502/504,
+        // but fail fast on 503 (model-wide overload) so client switches to next model immediately.
         const isKeyError400 =
           upstream.status === 400 && /api[_\s-]?key|API_KEY_INVALID/i.test(errText);
         if (
@@ -146,7 +144,7 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
           upstream.status === 403 ||
           upstream.status === 401 ||
           isKeyError400 ||
-          upstream.status >= 500
+          (upstream.status >= 500 && upstream.status !== 503)
         ) {
           continue;
         }
@@ -159,6 +157,7 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
         res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
         res.setHeader("Cache-Control", "no-cache, no-transform");
         res.setHeader("Connection", "keep-alive");
+        res.setHeader("X-Accel-Buffering", "no");
 
         if (!upstream.body) {
           const text = await upstream.text();
@@ -167,9 +166,29 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
         }
 
         const reader = upstream.body.getReader();
+        const STREAM_IDLE_MS = 4000;
         try {
           while (true) {
-            const { done, value } = await reader.read();
+            let idleTimer: ReturnType<typeof setTimeout> | null = null;
+            let chunkRes: ReadableStreamReadResult<Uint8Array>;
+            try {
+              chunkRes = await Promise.race([
+                reader.read(),
+                new Promise<never>((_, reject) => {
+                  idleTimer = setTimeout(() => reject(new Error("STREAM_IDLE_TIMEOUT")), STREAM_IDLE_MS);
+                }),
+              ]);
+            } catch (idleErr: any) {
+              if (idleErr?.message === "STREAM_IDLE_TIMEOUT") {
+                reader.cancel().catch(() => {});
+                controller.abort();
+                break;
+              }
+              throw idleErr;
+            } finally {
+              if (idleTimer) clearTimeout(idleTimer);
+            }
+            const { done, value } = chunkRes;
             if (done) break;
             if (value) {
               res.write(Buffer.from(value));
