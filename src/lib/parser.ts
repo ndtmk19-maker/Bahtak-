@@ -114,6 +114,22 @@ function stripStructuralMarkdown(line: string): string {
 // تعبير منتظم لاكتشاف عبارات التمهيد للقوائم والنقاط (أهمها، عناصرها، خصائصها، أنواعها، مهامها، أهدافها، مميزاتها، كما يلي، كالاتي...)
 export const LIST_INTRO_REGEX = /(?:أهم|اهم|أبرز|ابرز|عناصر|العناصر|مكونات|المكونات|أنواع|انواع|الأنواع|الانواع|أقسام|اقسام|الأقسام|الاقسام|أصناف|اصناف|خصائص|الخصائص|مميزات|المميزات|سمات|السمات|مهام|مهمات|المهام|المهمات|وظائف|الوظائف|أهداف|اهداف|الأهداف|الاهداف|شروط|الشروط|ركائز|الركائز|مبادئ|المبادئ|أبعاد|ابعاد|الأبعاد|مراحل|المراحل|خطوات|الخطوات|متطلبات|المتطلبات|ما\s*يلي|كما\s*يلي|كالآتي|كالاتي|كالآتى|كالاتى|الآتي|الاتي|التالي|التالية|تتمثل\s+في|تتمثل\s+فى|تنقسم\s+إلى|تنقسم\s+الى|تتفرع\s+إلى|تتفرع\s+الى)[^:\n]{0,80}[:\-–—]/i;
 
+// تمهيد قائمة صريح فقط: عبارة تمهيد تنتهي بنقطتين (:). الشرطة أو المطة داخل الجملة النثرية
+// (مثل «ومن أهم ... — وهو ما ...») لا تعني قائمة ولا يجوز أن تحوّل ما بعدها إلى نقاط.
+function isExplicitListIntro(line: string): boolean {
+    const t = (line || '').trim();
+    if (!t.endsWith(':')) return false;
+    return LIST_INTRO_REGEX.test(t) || t.length < 80;
+}
+
+// فقرة نثرية: أكثر من جملة، أو طويلة كثيرة الفواصل (، ...) — لا تُعامل كعنصر قائمة غير مرقّم
+function looksLikeProse(line: string): boolean {
+    const t = (line || '').trim();
+    if (/[.؟!?]\s+\S/.test(t)) return true;
+    const commas = (t.match(/[،,؛]/g) || []).length;
+    return t.length > 160 && commas >= 2;
+}
+
 // دالة مساعدة لتفكيك القوائم المدمجة في نفس السطر (Inline Lists)
 export function splitInlineList(text) {
     if (!text || typeof text !== 'string') return [text];
@@ -139,21 +155,52 @@ export function splitInlineList(text) {
         return parts;
     }
 
-    function splitByMarkers(str) {
-        const ordMatches = [...str.matchAll(/(?:^|[\s.،؛!؟]+)(?:[-*•–—]\s*)?(أولاً|أولا|ثانياً|ثانيا|ثالثاً|ثالثا|رابعاً|رابعا|خامساً|خامسا|سادساً|سادسا|سابعاً|سابعا|ثامناً|ثامنا|تاسعاً|تاسعا|عاشراً|عاشرا)\s*[:/\-–—.]/g)];
+    // عمق الأقواس عند موضع معين: العلامات داخل (...) أو «...» جزء من الجملة وليست بداية عنصر قائمة
+    function parenDepthAt(str, pos) {
+        let depth = 0;
+        for (let i = 0; i < pos; i++) {
+            const ch = str[i];
+            if (ch === '(' || ch === '«' || ch === '[') depth++;
+            else if ((ch === ')' || ch === '»' || ch === ']') && depth > 0) depth--;
+        }
+        return depth;
+    }
+
+    // في السطر العادي لا تُقبل العلامة إلا في بداية السطر أو بعد نهاية جملة/نقطتين،
+    // أما بعد تمهيد صريح «كما يلي:» فيُقبل الفصل بمسافة عادية (lenient)
+    function acceptMarkers(str, matches, lenient) {
+        // سطر يبدأ بعلامة تعداد (مثل «1. ... 2. ...») قائمة صريحة، فتُقبل بقية علاماته بمسافة عادية
+        const startsWithMarker = matches.length > 0 && matches[0].index === 0 && !/^[\s.،؛!؟:]/.test(matches[0][0]);
+        const relaxed = lenient || startsWithMarker;
+        return matches.filter(m => {
+            const lead = m[0].match(/^[\s.،؛!؟:]*/)[0];
+            const markerPos = m.index + lead.length;
+            if (parenDepthAt(str, markerPos) > 0) return false;
+            if (m.index === 0 && !lead.trim()) return true;
+            if (relaxed) return true;
+            return /[.؛!؟:]/.test(lead);
+        });
+    }
+
+    function splitByMarkers(str, lenient = false) {
+        const ordMatches = acceptMarkers(str, [...str.matchAll(/(?:^|[\s.،؛!؟:]+)(?:[-*•–—]\s*)?(أولاً|أولا|ثانياً|ثانيا|ثالثاً|ثالثا|رابعاً|رابعا|خامساً|خامسا|سادساً|سادسا|سابعاً|سابعا|ثامناً|ثامنا|تاسعاً|تاسعا|عاشراً|عاشرا)\s*[:/\-–—.]/g)], lenient);
         if (ordMatches.length >= 2) return extractSegments(str, ordMatches);
 
-        const numMatches = [...str.matchAll(/(?:^|[\s.،؛!؟]+)(?:[-*•–—]\s*)?\(?(\d+)\s*[\.\-\)/:]\s+/g)];
+        // أرقام التعداد الصغيرة فقط (لا السنوات أو أرقام المواد والصفحات)
+        const numMatches = acceptMarkers(str, [...str.matchAll(/(?:^|[\s.،؛!؟:]+)(?:[-*•]\s*)?\(?(\d{1,2})\s*[\.\-\)/:]\s+/g)], lenient)
+            .filter(m => parseInt(m[1], 10) <= 20);
         if (numMatches.length >= 2) {
             const n1 = parseInt(numMatches[0][1], 10);
             const n2 = parseInt(numMatches[1][1], 10);
-            if (n1 === 1 || n2 === n1 + 1) return extractSegments(str, numMatches);
+            if (n1 === 1 && n2 === 2) return extractSegments(str, numMatches);
         }
 
-        const letterMatches = [...str.matchAll(/(?:^|[\s.،؛!؟]+)(?:[-*•–—]\s*)?([أ-ي])\s*[\.\-\)/:]\s+/g)];
+        const letterMatches = acceptMarkers(str, [...str.matchAll(/(?:^|[\s.،؛!؟:]+)(?:[-*•]\s*)?([أ-ي])\s*[\.\-\)/:]\s+/g)], lenient)
+            .filter(m => m[1] !== 'و');
         if (letterMatches.length >= 2) return extractSegments(str, letterMatches);
 
-        const bulletMatches = [...str.matchAll(/(?:^|[\s.،؛!؟]+)([-*•–—]\s+)/g)];
+        // الشرطة الطويلة (– —) داخل السطر شرطة اعتراضية نثرية وليست مطة قائمة
+        const bulletMatches = acceptMarkers(str, [...str.matchAll(/(?:^|[\s.،؛!؟:]+)([-*•]\s+)/g)], lenient);
         if (bulletMatches.length >= 2) return extractSegments(str, bulletMatches);
 
         return null;
@@ -161,9 +208,9 @@ export function splitInlineList(text) {
 
 function splitTopLevelCommaList(restPart: string): string[] | null {
     const trimmed = restPart.trim();
-    if (!trimmed || trimmed.length > 200) return null;
+    if (!trimmed || trimmed.length > 180) return null;
     // إذا احتوى النص على أكثر من جملة تفصلها نقطة أو علامة استفهام، فهو فقرة نثرية وليس قائمة
-    if (/[.؟!]\s+\S/.test(trimmed)) return null;
+    if (/[.؟!?]\s+\S/.test(trimmed)) return null;
 
     const parts: string[] = [];
     let current = '';
@@ -185,24 +232,24 @@ function splitTopLevelCommaList(restPart: string): string[] | null {
     const last = current.trim().replace(/^[-*•–—\s]+/, '');
     if (last) parts.push(last);
 
-    if (parts.length < 2 || parts.length > 10) return null;
+    if (parts.length < 3 || parts.length > 10) return null;
     // يجب أن تكون جميع العناصر قصيرة وموجزة كعناصر تعداد حقيقية وليست جملاً سردية طويلة
     const allShortItems = parts.every((p) => {
         const words = p.split(/\s+/).filter(Boolean).length;
-        return p.length <= 70 && words <= 8;
+        return p.length <= 60 && words <= 6;
     });
     return allShortItems ? parts : null;
 }
 
-    // أ) فحص وجود تمهيد صريح للقائمة مثل "ومن أهمها:" أو "عناصرها ما يلي:"
+    // أ) فحص وجود تمهيد صريح للقائمة ينتهي بنقطتين مثل "ومن أهمها:" أو "عناصرها ما يلي:"
     const introMatch = text.match(LIST_INTRO_REGEX);
-    if (introMatch) {
+    if (introMatch && introMatch[0].endsWith(':')) {
         const introEndIdx = introMatch.index + introMatch[0].length;
         const introPart = text.substring(0, introEndIdx).trim();
         const restPart = text.substring(introEndIdx).trim();
 
         if (restPart.length > 0) {
-            const subSplit = splitByMarkers(restPart);
+            const subSplit = splitByMarkers(restPart, true);
             if (subSplit && subSplit.length > 0) {
                 return [introPart, ...subSplit];
             } else {
@@ -827,6 +874,8 @@ export function analyzeResearchText(rawInput: string): ResearchAnalysis {
                     const v = expandedContentLines[i];
                     return typeof v === 'string' ? v.trim() : '';
                 };
+                // قائمة غير مرقّمة بدأت بتمهيد صريح «...:» (تُستأنف عناصرها القصيرة فقط حتى أول فقرة عادية)
+                let unmarkedListActive = false;
                 expandedContentLines.forEach((line, idx) => {
                     if (typeof line !== 'string') {
                         const blockItem = buildBlockItem(line, rawFootnotes);
@@ -846,15 +895,18 @@ export function analyzeResearchText(rawInput: string): ResearchAnalysis {
 
                     // فحص السياق السابق للقوائم
                     let inListContext = false;
+                    let continuesUnmarkedList = false;
                     if (idx > 0) {
                         const prev = lineText(idx - 1);
                         const prevItem = items[items.length - 1];
-                        if (LIST_INTRO_REGEX.test(prev) || (prev.endsWith(':') && prev.length < 80)) {
+                        if (isExplicitListIntro(prev)) {
                             inListContext = true;
                         } else if (prevItem && prevItem.type === 'bullet') {
                             const isParagraphTransition = /^(?:ويعد|وتعد|كما\s+أن|وفي\s+هذا|وفي\s+سياق|ومن\s+جهة\s+أخرى|أما\s+|والجدير\s+بالذكر|وخلاصة\s+القول|وبناء\s+على|وتأسيساً\s+على)/i.test(processedLine);
-                            if (!isParagraphTransition && processedLine.length < 350 && !processedLine.endsWith(':')) {
+                            // استمرار قائمة غير مرقّمة فقط إذا بدأت بتمهيد صريح «...:» وكان السطر عنصراً قصيراً لا فقرة نثرية
+                            if (unmarkedListActive && !isParagraphTransition && processedLine.length < 220 && !processedLine.endsWith(':') && !looksLikeProse(processedLine)) {
                                 inListContext = true;
+                                continuesUnmarkedList = true;
                             }
                         }
                     }
@@ -884,7 +936,10 @@ export function analyzeResearchText(rawInput: string): ResearchAnalysis {
                                        (isOrd && !inListContext && !hasSiblingListItems && processedLine.length < 100 && (idx + 1 < expandedContentLines.length && !/^(?:#+\s*)?(?:[-*•–—]\s*)?(?:أولاً|أولا|ثانياً|ثانيا|ثالثاً|ثالثا|رابعاً|رابعا|خامساً|خامسا|سادساً|سادسا|سابعاً|سابعا|ثامناً|ثامنا|تاسعاً|تاسعا|عاشراً|عاشرا)\s*[:/\-–—.]/i.test(lineText(idx + 1)))) ||
                                        (processedLine.endsWith(':') && processedLine.length < 75 && !processedLine.includes('.') && !isOrd && !isNum && !isSym));
 
-                    const isBullet = !isSubtitle && !isIntro && (isSym || isNum || isLet || (isOrd && (inListContext || hasSiblingListItems || processedLine.length < 250)) || (inListContext && processedLine.length < 350 && !processedLine.endsWith(':')));
+                    const isMarked = isSym || isNum || isLet || (isOrd && (inListContext || hasSiblingListItems || processedLine.length < 250));
+                    const isUnmarkedItem = !isMarked && inListContext && processedLine.length < 300 && !processedLine.endsWith(':') && (continuesUnmarkedList || !looksLikeProse(processedLine));
+                    const isBullet = !isSubtitle && !isIntro && (isMarked || isUnmarkedItem);
+                    unmarkedListActive = isBullet && !isMarked ? true : (isBullet ? unmarkedListActive : false);
 
                     if (isSubtitle) {
                         const clean = processedLine.replace(/^#+\s*/, '');

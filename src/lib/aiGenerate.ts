@@ -1935,6 +1935,160 @@ export function normalizeResearchPlan(
 /**
  * تنظيف نص المبحث المتولد من علامات الماركداون حول العناوين، ومنع تسرب مبحث إضافي أو خاتمة داخل نفس الاستجابة
  */
+const MATLAB_LAT_HEADING_RE = /^(?:Section|Sous-section|Subsection|Partie|Part)\s*(?:n°|no\.?|numéro|number)?\s*([0-9IVXLCDMivxlcdm]+)(?:[\s:\-–—\.\\(/]|$)/i;
+const ROMAN_INDEX_MAP: Record<string, number> = { i: 0, ii: 1, iii: 2, iv: 3, v: 4, vi: 5, vii: 6, viii: 7, ix: 8, x: 9 };
+const ORDINAL_WORDS_NORM = ORDINAL_WORDS.map((w) => normalizeArabicComparable(w));
+
+function toWesternDigits(s: string): string {
+  return (s || '').replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660));
+}
+
+function editDistance(a: string, b: string): number {
+  if (a === b) return 0;
+  if (Math.abs(a.length - b.length) > 2) return 3;
+  const prev = new Array(b.length + 1).fill(0).map((_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    let diag = prev[0];
+    prev[0] = i;
+    for (let j = 1; j <= b.length; j++) {
+      const tmp = prev[j];
+      prev[j] = Math.min(prev[j] + 1, prev[j - 1] + 1, diag + (a[i - 1] === b[j - 1] ? 0 : 1));
+      diag = tmp;
+    }
+  }
+  return prev[b.length];
+}
+
+/** يطابق ترتيباً عربياً مع تسامح مع خطأ إملائي واحد (مثل «الثالت»)، ويرجع -1 عند الغموض. */
+function matchFuzzyOrdinal(word: string): number {
+  const w = toWesternDigits(word || '');
+  if (!w) return -1;
+  if (/^\d+$/.test(w)) return parseInt(w, 10) - 1;
+  const exact = ORDINAL_WORDS_NORM.indexOf(w);
+  if (exact >= 0) return exact;
+  if (w.length < 4) return -1;
+  const close = ORDINAL_WORDS_NORM.map((o, k) => (editDistance(w, o) <= 1 ? k : -1)).filter((k) => k >= 0);
+  return close.length === 1 ? close[0] : -1;
+}
+
+function headingSubtitleTokens(title: string): Set<string> {
+  const sub = normalizeArabicComparable(toWesternDigits(stripStructuralPrefix(title || '')));
+  return new Set(sub.split(' ').filter((t) => t.length >= 3));
+}
+
+function tokenOverlapRatio(a: Set<string>, b: Set<string>): number {
+  if (a.size === 0 || b.size === 0) return 0;
+  let overlap = 0;
+  for (const t of a) if (b.has(t)) overlap++;
+  return overlap / Math.min(a.size, b.size);
+}
+
+const isHeadingShaped = (s: string) => s.length <= 200 && !/[.،؛!]$/.test(s) && !/^[|\^\[(]/.test(s);
+
+/**
+ * اكتشاف عنوان مطلب حتى مع الأخطاء الإملائية أو الترقيم الخاطئ، وربطه بموقعه في الخطة.
+ * يُقدَّم تطابق العنوان الفرعي على الرقم الترتيبي لأن النموذج قد يخطئ في الترقيم ويصيب في العنوان.
+ */
+function detectMatlabHeading(
+  stripped: string,
+  expected: { title: string }[],
+): { idx: number; bySubtitle: boolean } | null {
+  if (!stripped) return null;
+  const words = normalizeArabicComparable(toWesternDigits(stripped)).split(' ');
+  const w0 = words[0] || '';
+  let hasPrefix = false;
+  let ordIdx = -1;
+
+  if (w0 === 'المطلب' || w0 === 'مطلب' || (w0 !== 'المطالب' && w0.length >= 5 && editDistance(w0, 'المطلب') <= 1)) {
+    hasPrefix = true;
+    ordIdx = matchFuzzyOrdinal(words[1] || '');
+  } else {
+    const mLat = stripped.match(MATLAB_LAT_HEADING_RE);
+    if (mLat) {
+      hasPrefix = true;
+      const key = mLat[1].trim().toLowerCase();
+      ordIdx = ROMAN_INDEX_MAP[key] !== undefined ? ROMAN_INDEX_MAP[key] : parseInt(key, 10) - 1;
+      if (!Number.isFinite(ordIdx)) ordIdx = -1;
+    }
+  }
+
+  const lineTokens = headingSubtitleTokens(stripped);
+  let bestIdx = -1;
+  let bestSim = 0;
+  expected.forEach((mt, k) => {
+    const sim = tokenOverlapRatio(lineTokens, headingSubtitleTokens(mt.title));
+    if (sim > bestSim) {
+      bestSim = sim;
+      bestIdx = k;
+    }
+  });
+
+  if (!hasPrefix) {
+    // عنوان فرعي بلا كلمة «المطلب» يطابق عنوان الخطة تقريباً حرفياً
+    if (isHeadingShaped(stripped) && stripped.length <= 160 && lineTokens.size >= 2 && bestSim >= 0.85) {
+      return { idx: bestIdx, bySubtitle: true };
+    }
+    return null;
+  }
+  if (ordIdx < 0 && !isHeadingShaped(stripped)) return null;
+  if (bestIdx >= 0 && lineTokens.size >= 2 && bestSim >= 0.6) return { idx: bestIdx, bySubtitle: true };
+  if (ordIdx >= 0) return { idx: ordIdx, bySubtitle: false };
+  return null;
+}
+
+/**
+ * إعادة بناء المبحث وفق خطة المطالب: عنوان واحد حرفي لكل مطلب، بالترتيب، دون تكرار.
+ * عند تكرار المطلب (استكمال أو إعادة كتابة) تُعتمد النسخة اللاحقة إذا كانت مكتملة تقريباً، وإلا الأطول.
+ */
+function normalizeMatalibStructure(text: string, mb: { title: string; matalib?: { title: string }[] }): string {
+  const expected = mb.matalib || [];
+  if (!text || expected.length === 0) return text;
+
+  const head: string[] = [];
+  const pieces: { idx: number; lines: string[] }[] = [];
+  const seen = new Set<number>();
+  let current: string[] | null = null;
+  let lastIdx = -1;
+
+  for (const line of text.split('\n')) {
+    const stripped = stripHeadingMarkdown(line.trim());
+    const det = stripped ? detectMatlabHeading(stripped, expected) : null;
+    if (det) {
+      let idx = det.idx;
+      // ترقيم مكرر خاطئ (مثل «المطلب الثاني» مرتين لمطلبين مختلفين): ننقله للمطلب التالي غير المكتوب
+      if (seen.has(idx) && !det.bySubtitle && lastIdx + 1 < expected.length && !seen.has(lastIdx + 1)) {
+        idx = lastIdx + 1;
+      }
+      // مطلب زائد خارج الخطة: نحذف عنوانه فقط ونبقي متنه ضمن المطلب السابق
+      if (idx < 0 || idx >= expected.length) continue;
+      current = [];
+      pieces.push({ idx, lines: current });
+      seen.add(idx);
+      lastIdx = idx;
+      continue;
+    }
+    (current || head).push(line);
+  }
+
+  if (pieces.length === 0) return text;
+
+  const bodyLength = (ls: string[]) => ls.map((l) => l.trim()).filter(Boolean).join(' ').length;
+  const chosen: (string[] | null)[] = new Array(expected.length).fill(null);
+  for (const piece of pieces) {
+    const prev = chosen[piece.idx];
+    if (!prev || bodyLength(piece.lines) >= bodyLength(prev) * 0.8) {
+      chosen[piece.idx] = piece.lines;
+    }
+  }
+
+  const out: string[] = [...head];
+  chosen.forEach((body, k) => {
+    if (!body) return;
+    out.push('', expected[k].title, ...body);
+  });
+  return out.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+
 export function sanitizeMabhathOutput(
   rawText: string,
   mb: { title: string; matalib?: { title: string }[] },
@@ -1996,7 +2150,7 @@ export function sanitizeMabhathOutput(
   if (seenMatlabHeader && !seenMabhathHeader) {
     res = `${mb.title}\n\n${res}`;
   }
-  return res;
+  return normalizeMatalibStructure(res, mb);
 }
 
 /**
@@ -2093,13 +2247,41 @@ function isAbruptlyTruncated(text: string): boolean {
  * إذا توقف البث في منتصف جملة أو كلمة (مثل: «وشركات الت»)، نقصّ الجزء المبتور الأخير
  * ونرجع إلى آخر جملة مكتملة بنقطة أو علامة ترقيم قبل إلحاق التكملة.
  */
-function trimIncompleteTrailingSentence(text: string): string {
-  const trimmed = (text || '').trim();
+function trimIncompleteTrailingSentence(text: string, cutByTokens = false): string {
+  let trimmed = (text || '').trim();
+  const footnotesHeaderRe = /^(?:الهوامش|قائمة\s+الهوامش|هوامش\s+الصفحة|Notes(?:\s+de\s+bas\s+de\s+page)?|Footnotes)\s*[:\-]?$/i;
+  const captionRe = /^(?:الجدول|جدول|Tableau|Table)(?=\s|$|[:(])/i;
+
+  // تنظيف البقايا الهيكلية المبتورة في الذيل (صف جدول ناقص، جدول بلا صفوف، هامش مقطوع، عنوان هوامش يتيم)
+  for (let pass = 0; pass < 4 && trimmed && isAbruptlyTruncated(trimmed); pass++) {
+    const ls = trimmed.split('\n');
+    const last = ls[ls.length - 1]?.trim() || '';
+    if (last.startsWith('|') && !last.endsWith('|')) {
+      ls.pop();
+    } else if (cutByTokens && /^[\^\[\(]?\s*\d+/.test(last) && ls.length > 1) {
+      // هامش أو مرجع مقطوع: لا نحذفه إلا عند التأكد من نفاد الرموز (قد ينتهي المرجع السليم برابط أو كلمة)
+      ls.pop();
+    } else if (footnotesHeaderRe.test(stripHeadingMarkdown(last)) && ls.length > 1) {
+      ls.pop();
+    } else {
+      break;
+    }
+    while (ls.length > 1 && !ls[ls.length - 1].trim()) ls.pop();
+    // جدول بقي بعنوانه وسطر الفاصل فقط دون أي صف بيانات: نحذفه كاملاً حتى لا يظهر جدول فارغ
+    let tableStart = ls.length;
+    while (tableStart > 0 && ls[tableStart - 1].trim().startsWith('|')) tableStart--;
+    if (tableStart < ls.length && ls.length - tableStart < 3) {
+      ls.splice(tableStart);
+      if (ls.length > 0 && captionRe.test(stripHeadingMarkdown(ls[ls.length - 1].trim()))) ls.pop();
+    }
+    if (ls.length > 1 && footnotesHeaderRe.test(stripHeadingMarkdown(ls[ls.length - 1].trim()))) ls.pop();
+    trimmed = ls.join('\n').trim();
+  }
   if (!trimmed || !isAbruptlyTruncated(trimmed)) return trimmed;
 
   const lines = trimmed.split('\n');
   const lastLine = lines[lines.length - 1]?.trim() || '';
-  // لا نمسّ العناوين أو الجداول أو سطور الهوامش
+  // لا نمسّ العناوين أو الجداول أو سطور الهوامش المكتملة
   if (!lastLine || lastLine.startsWith('|') || /^[\^\[\(]?\d+/.test(lastLine)) return trimmed;
 
   // البحث عن آخر علامة نهاية جملة مكتملة داخل السطر الأخير
@@ -2107,6 +2289,7 @@ function trimIncompleteTrailingSentence(text: string): string {
     lastLine.lastIndexOf('.'),
     lastLine.lastIndexOf('؟'),
     lastLine.lastIndexOf('!'),
+    lastLine.lastIndexOf('?'),
   );
   if (lastStopInLine >= 15) {
     lines[lines.length - 1] = lastLine.slice(0, lastStopInLine + 1).trim();
@@ -2455,6 +2638,8 @@ export async function generateResearch(o: GenerateOptions): Promise<string> {
 
   // مهلة مساعدة لتفادي التزاحم الفجائي على الـ API في نفس المللي ثانية
   const waitMs = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+  // فاصل إطلاق قصير بين الطلبات المتوازية (يكفي لتفادي التزاحم دون تأخير ملحوظ)
+  const STAGGER_MS = 120;
 
   // مهمة المقدمة (تبدأ فوراً) مع تنقية الإشكالية واستبعاد أي تساؤلات فرعية
   const tIntro = {
@@ -2476,29 +2661,44 @@ export async function generateResearch(o: GenerateOptions): Promise<string> {
       throw err;
     },
   };
-  // حارس خفيف للمقدمة: يعيد المحاولة فقط إذا انقطعت عند حرف أو أقل من 20 كلمة
-  const minIntroWords = 20;
+  // حارس اكتمال المقدمة: يعيد المحاولة مرة واحدة فقط إذا انقطعت في بدايتها (حرف أو سطر)،
+  // أو بُترت بنفاد الرموز قبل بلوغ الإشكالية. يجري بالتوازي مع المباحث الأطول فلا يطيل الزمن الكلي.
+  const minIntroWords = Math.max(20, Math.round((cfg.introWords || 300) * 0.35));
+  const assessIntro = (text: string, finish: string) => {
+    const words = countWords(text);
+    const hasProblematic = isLatin || /[؟?]/.test(text);
+    const cutByTokens = finish === 'MAX_TOKENS' && words < (cfg.introWords || 300) * 0.6;
+    return { words, complete: words >= minIntroWords && hasProblematic && !cutByTokens };
+  };
   const taskIntro = (async () => {
     let cleaned = '';
+    let cleanedComplete = false;
     let lastIntroErr: unknown = null;
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
         if (attempt > 0) {
           if (o.provider === 'gemini') rotateSystemGeminiKey();
-          await waitMs(900);
+          await waitMs(300);
         }
+        let finish = '';
         const raw = await call(withAddendum(buildIntroPrompt(p, cfg, caseCompany, hasCaseStudy, currentLang)), attempt === 0 ? tIntro.onChunk : null, {
           temperature: 0.35,
           maxTokens: cfg.introMaxTokens,
+          onFinish: (r: string) => { finish = r || ''; },
         });
-        const candidate = cleanIntroText(raw, currentLang);
-        if (countWords(candidate) > countWords(cleaned)) {
-          cleaned = candidate;
+        let candidate = cleanIntroText(raw, currentLang);
+        if (finish === 'MAX_TOKENS' || isAbruptlyTruncated(candidate)) {
+          candidate = trimIncompleteTrailingSentence(candidate, finish === 'MAX_TOKENS');
         }
-        if (countWords(cleaned) >= minIntroWords) {
+        const verdict = assessIntro(candidate, finish);
+        if ((verdict.complete && !cleanedComplete) || (verdict.complete === cleanedComplete && verdict.words > countWords(cleaned))) {
+          cleaned = candidate;
+          cleanedComplete = verdict.complete;
+        }
+        if (cleanedComplete) {
           break;
         }
-        console.warn(`Intro completeness guard triggered (${countWords(cleaned)} words < ${minIntroWords}), retrying...`);
+        console.warn(`Intro completeness guard triggered (${countWords(cleaned)} words, finish=${finish || 'n/a'}), retrying...`);
       } catch (err) {
         lastIntroErr = err;
         console.warn(`Intro attempt ${attempt + 1} failed:`, err);
@@ -2513,7 +2713,7 @@ export async function generateResearch(o: GenerateOptions): Promise<string> {
   // مهام المباحث بالتوازي مع تحقق واستكمال آلي للمطالب الناقصة عند انقطاع البث أو اختصار النموذج
   const totalMatalibCount = p.mabahith.reduce((acc, m) => acc + Math.max(1, m.matalib?.length || 0), 0) || 1;
   const taskMbs = p.mabahith.map(async (mb, idx) => {
-    await waitMs(350 * (idx + 1));
+    await waitMs(STAGGER_MS * (idx + 1));
     const t = track(`mb${idx}`, (v) => (mbTexts[idx] = v));
     try {
       const expectedMatalib = mb.matalib || [];
@@ -2525,9 +2725,11 @@ export async function generateResearch(o: GenerateOptions): Promise<string> {
       const dynamicMaxTokens = isFullPaper
         ? 8192
         : Math.min(8192, Math.max(cfg.mabhathMaxTokens, expectedMatalib.length * 1400));
+      let mbFinish = '';
       const rawMbText = await call(withAddendum(buildMabhathPrompt(p, mb, perMb, cfg, hasCaseStudy, currentLang)), t.onChunk, {
         temperature: 0.35,
         maxTokens: dynamicMaxTokens,
+        onFinish: (r: string) => { mbFinish = r || ''; },
       });
 
       let verifiedMbText = sanitizeMabhathOutput(rawMbText, mb);
@@ -2536,11 +2738,12 @@ export async function generateResearch(o: GenerateOptions): Promise<string> {
       if (countWords(verifiedMbText) < minMabhathWords) {
         console.warn(`Mabhath ${idx} completeness guard triggered (${countWords(verifiedMbText)} words < ${minMabhathWords}), retrying...`);
         if (o.provider === 'gemini') rotateSystemGeminiKey();
-        await waitMs(700);
+        await waitMs(300);
         try {
           const retryMbRaw = await call(withAddendum(buildMabhathPrompt(p, mb, perMb, cfg, hasCaseStudy, currentLang)), t.onChunk, {
             temperature: 0.35,
             maxTokens: dynamicMaxTokens,
+            onFinish: (r: string) => { mbFinish = r || ''; },
           });
           const retryVerified = sanitizeMabhathOutput(retryMbRaw, mb);
           if (countWords(retryVerified) > countWords(verifiedMbText)) {
@@ -2551,6 +2754,11 @@ export async function generateResearch(o: GenerateOptions): Promise<string> {
         }
       }
       const minCharsGuard = isFullPaper ? 60 : 20;
+      // إذا نفدت الرموز في منتصف جملة أو صف جدول أو هامش، نقصّ البقايا المبتورة قبل فحص المطالب الناقصة
+      // حتى يُستكمل المطلب الأخير نظيفاً بدلاً من بقاء نص مقطوع
+      if (mbFinish === 'MAX_TOKENS' || isAbruptlyTruncated(verifiedMbText)) {
+        verifiedMbText = trimTrailingEmptyMatlabStub(trimIncompleteTrailingSentence(verifiedMbText, mbFinish === 'MAX_TOKENS')) || verifiedMbText;
+      }
       let missingIndices = findMissingMatalibIndices(verifiedMbText, expectedMatalib, minCharsGuard);
 
       if (missingIndices.length > 0 && expectedMatalib.length > 0) {
@@ -2580,37 +2788,45 @@ export async function generateResearch(o: GenerateOptions): Promise<string> {
           console.warn(`Continuation for mb${idx} failed:`, errCont);
         }
 
-        // تحقق ثانٍ: إذا بقي أي مطلب ناقص بعد الاستكمال الأول (مثلاً بسبب حد الحصة أو توقف جزئي)، نعيد المحاولة له منفرداً مع تدوير المفتاح
+        // تحقق ثانٍ: إذا بقي أي مطلب ناقص بعد الاستكمال الأول، نولّد المطالب المتبقية بالتوازي (لا بالتتابع) ثم ندمجها
         missingIndices = findMissingMatalibIndices(verifiedMbText, expectedMatalib, minCharsGuard);
         if (missingIndices.length > 0) {
           if (o.provider === 'gemini') rotateSystemGeminiKey();
-          await waitMs(1200);
-          for (const mk of missingIndices) {
-            const targetMt = expectedMatalib[mk];
-            if (!targetMt) continue;
-            try {
-              const retryRaw = await call(
-                withAddendum(buildMissingMatalibPrompt(p, mb, [targetMt], perMatlabWords, cfg, currentLang)),
-                null,
-                {
-                  temperature: 0.3,
-                  maxTokens: 4096,
-                },
-              );
-              const cleanRetry = stripContinuationDuplicateHeader(retryRaw, [targetMt]);
-              if (cleanRetry) {
-                const withoutBrokenDupe = removeMatlabSectionsByIndices(verifiedMbText, [mk]);
-                const baseText = trimIncompleteTrailingSentence(trimTrailingEmptyMatlabStub(withoutBrokenDupe)) || mb.title;
-                verifiedMbText = sanitizeMabhathOutput(`${baseText}\n\n${cleanRetry}`, mb);
+          await waitMs(300);
+          const retries = await Promise.all(
+            missingIndices.map(async (mk, rIdx) => {
+              const targetMt = expectedMatalib[mk];
+              if (!targetMt) return null;
+              try {
+                await waitMs(STAGGER_MS * rIdx);
+                const retryRaw = await call(
+                  withAddendum(buildMissingMatalibPrompt(p, mb, [targetMt], perMatlabWords, cfg, currentLang)),
+                  null,
+                  {
+                    temperature: 0.3,
+                    maxTokens: 4096,
+                  },
+                );
+                const cleanRetry = trimIncompleteTrailingSentence(stripContinuationDuplicateHeader(retryRaw, [targetMt]));
+                return cleanRetry ? { mk, text: cleanRetry } : null;
+              } catch (errRetry) {
+                console.warn(`Retry continuation for mb${idx} matlab ${mk} failed:`, errRetry);
+                return null;
               }
-            } catch (errRetry) {
-              console.warn(`Retry continuation for mb${idx} matlab ${mk} failed:`, errRetry);
-            }
+            }),
+          );
+          const okRetries = retries.filter((r): r is { mk: number; text: string } => Boolean(r));
+          if (okRetries.length > 0) {
+            const withoutBrokenDupes = removeMatlabSectionsByIndices(verifiedMbText, okRetries.map((r) => r.mk));
+            const baseText = trimIncompleteTrailingSentence(trimTrailingEmptyMatlabStub(withoutBrokenDupes)) || mb.title;
+            // sanitizeMabhathOutput يعيد ترتيب المطالب حسب الخطة ويزيل أي عنوان مكرر
+            verifiedMbText = sanitizeMabhathOutput([baseText, ...okRetries.map((r) => r.text)].join('\n\n'), mb);
           }
         }
       }
 
-      const finalMb = isFullPaper && isAbruptlyTruncated(verifiedMbText)
+      // ضمان عدم انتهاء المبحث في منتصف كلمة أو جملة في جميع الأحجام (وليس البحث الكامل فقط)
+      const finalMb = isAbruptlyTruncated(verifiedMbText)
         ? trimIncompleteTrailingSentence(verifiedMbText)
         : verifiedMbText;
       return t.done(finalMb || rawMbText);
@@ -2622,14 +2838,19 @@ export async function generateResearch(o: GenerateOptions): Promise<string> {
   // مهمة دراسة الحالة التطبيقية (تُنَفَّذ عند إدخال اسم شركة/مؤسسة أو اكتشاف «دراسة حالة» في العنوان) وتوضع بعد المباحث وقبل الخاتمة
   const taskCaseStudy = hasCaseStudy
     ? (async () => {
-        await waitMs(350 * (p.mabahith.length + 1));
+        await waitMs(STAGGER_MS * (p.mabahith.length + 1));
         const tCs = track('casestudy', (v) => (caseStudy = v));
         try {
+          let csFinish = '';
           const rawCs = await call(withAddendum(buildCaseStudyPrompt(p, caseCompany, cfg, analysis.caseStudy.coreTopic, currentLang)), tCs.onChunk, {
             temperature: 0.35,
             maxTokens: 4096,
+            onFinish: (r: string) => { csFinish = r || ''; },
           });
-          const cleanedCs = sanitizeCaseStudyOutput(rawCs, caseCompany);
+          let cleanedCs = sanitizeCaseStudyOutput(rawCs, caseCompany);
+          if (csFinish === 'MAX_TOKENS' || isAbruptlyTruncated(cleanedCs)) {
+            cleanedCs = trimIncompleteTrailingSentence(cleanedCs, csFinish === 'MAX_TOKENS');
+          }
           return tCs.done(cleanedCs || rawCs);
         } catch (err) {
           return tCs.fail(err);
@@ -2637,18 +2858,49 @@ export async function generateResearch(o: GenerateOptions): Promise<string> {
       })()
     : Promise.resolve('');
 
-  const hasValidReferencesSection = (text: string): boolean => {
-    const headingMatch = text.match(/(?:قائمة\s+المصادر\s+والمراجع|المصادر\s+والمراجع|Bibliographie|Références|References|Bibliography)/i);
-    if (!headingMatch || typeof headingMatch.index !== 'number') return false;
-    const refsSlice = text.slice(headingMatch.index);
-    const refItems = refsSlice.match(/(?:^|\n)\s*(?:\[\d+\]|\d+[\.\)])\s+\S+/g) || [];
-    return refItems.length >= 3;
+  // عنوان قائمة المراجع في سطر مستقل فقط (لا يُحتسب ذكرها العابر داخل فقرات الخاتمة)
+  const REFS_HEADING_LINE_RE = /(?:^|\n)[ \t]*(?:#+\s*)?\**[ \t]*(?:قائمة\s+المصادر\s+والمراجع|المصادر\s+والمراجع|قائمة\s+المراجع|Bibliographie|Références(?:\s+bibliographiques)?|References|Bibliography)[ \t]*\**[ \t]*:?[ \t]*\**[ \t]*(?=\n|$)/i;
+  const MIN_REFERENCES = 5;
+  const countReferenceItems = (text: string): number => {
+    const start = (text || '').search(REFS_HEADING_LINE_RE);
+    if (start < 0) return 0;
+    return text
+      .slice(start)
+      .split('\n')
+      .map((l) => l.trim())
+      .filter((l) => /^(?:\[\d+\]|\d+\s*[\.\)\-])\s+\S/.test(l) && !l.endsWith(':') && l.length >= 15).length;
   };
+  const normalizeReferencesBlock = (raw: string): string => {
+    let refs = cleanSection(raw || '');
+    if (!refs) return '';
+    if (!REFS_HEADING_LINE_RE.test(refs.split('\n').slice(0, 3).join('\n'))) {
+      refs = `${isFr ? 'Bibliographie :' : isEn ? 'References:' : 'قائمة المصادر والمراجع:'}\n${refs}`;
+    }
+    return refs;
+  };
+  const replaceReferences = (conc: string, refs: string): string => {
+    const refsStartIdx = conc.search(REFS_HEADING_LINE_RE);
+    const base = refsStartIdx >= 0 ? conc.slice(0, refsStartIdx).trim() : conc.trim();
+    return `${base}\n\n${refs}`;
+  };
+
+  // قائمة مراجع احتياطية تُولَّد بالتوازي منذ البداية: إذا سقطت المراجع من الخاتمة بسبب نفاد الرموز
+  // تكون جاهزة فوراً بدل انتظار طلب متسلسل إضافي بعد انتهاء الخاتمة
+  const taskRefsBackup = (async () => {
+    await waitMs(STAGGER_MS * (p.mabahith.length + (hasCaseStudy ? 3 : 2)));
+    try {
+      const refsRaw = await call(buildReferencesPrompt(p, cfg, currentLang), null, { temperature: 0.25, maxTokens: 2500 });
+      return normalizeReferencesBlock(refsRaw);
+    } catch (errRefs) {
+      console.warn('Parallel references generation failed:', errRefs);
+      return '';
+    }
+  })();
 
   // مهمة الخاتمة والمراجع مع حارس اكتمال خفيف للخاتمة وقائمة المراجع
   const tConc = track('conclusion', (v) => (conclusion = v));
   const taskConc = (async () => {
-    await waitMs(350 * (p.mabahith.length + (hasCaseStudy ? 2 : 1)));
+    await waitMs(STAGGER_MS * (p.mabahith.length + (hasCaseStudy ? 2 : 1)));
     const minConcWords = 25;
     let concResult = '';
     let lastConcErr: unknown = null;
@@ -2657,18 +2909,21 @@ export async function generateResearch(o: GenerateOptions): Promise<string> {
       try {
         if (attempt > 0) {
           if (o.provider === 'gemini') rotateSystemGeminiKey();
-          await waitMs(900);
+          await waitMs(300);
         }
+        let concFinish = '';
         const rawConc = await call(
           withAddendum(buildConclusionPrompt(p, cfg, caseCompany, hasCaseStudy, currentLang)),
           attempt === 0 ? tConc.onChunk : null,
           {
             temperature: 0.35,
             maxTokens: cfg.conclusionMaxTokens,
+            onFinish: (r: string) => { concFinish = r || ''; },
           },
         );
-        if (countWords(rawConc) > countWords(concResult)) {
-          concResult = rawConc;
+        const concCandidate = concFinish === 'MAX_TOKENS' ? trimIncompleteTrailingSentence(rawConc, true) : rawConc;
+        if (countWords(concCandidate) > countWords(concResult)) {
+          concResult = concCandidate;
         }
         if (countWords(concResult) >= minConcWords) {
           break;
@@ -2684,24 +2939,27 @@ export async function generateResearch(o: GenerateOptions): Promise<string> {
       return tConc.fail(lastConcErr);
     }
 
-    // حارس اكتمال قائمة المصادر والمراجع: إذا سقطت المراجع بسبب انقطاع التوكنز أو نسيان النموذج، نولدها فوراً ونلحقها
-    if (!hasValidReferencesSection(concResult)) {
-      console.warn('References completeness guard triggered: generating missing references list...');
-      if (o.provider === 'gemini') rotateSystemGeminiKey();
-      await waitMs(600);
-      try {
-        const refsRaw = await call(buildReferencesPrompt(p, cfg, currentLang), null, {
-          temperature: 0.25,
-          maxTokens: 2500,
-        });
-        const cleanRefs = (refsRaw || '').replace(/^```[a-zA-Z]*\n?/, '').replace(/```$/, '').trim();
-        if (cleanRefs) {
-          const refsStartIdx = concResult.search(/\n\s*(?:#+\s*)?(?:قائمة\s+المصادر\s+والمراجع|المصادر\s+والمراجع|Bibliographie|Références|References|Bibliography)\s*:?\s*(?:\n|$)/i);
-          const baseWithoutPartialRefs = refsStartIdx >= 0 ? concResult.slice(0, refsStartIdx).trim() : concResult.trim();
-          concResult = `${baseWithoutPartialRefs}\n\n${cleanRefs}`;
+    // حارس اكتمال قائمة المصادر والمراجع (5 مراجع على الأقل): نعتمد القائمة الاحتياطية المتوازية الجاهزة،
+    // ولا نلجأ إلى طلب متسلسل إلا إذا فشلت هي أيضاً
+    const concRefsCount = countReferenceItems(concResult);
+    if (concRefsCount < MIN_REFERENCES) {
+      console.warn(`References completeness guard triggered (${concRefsCount} items < ${MIN_REFERENCES})...`);
+      let refsBlock = await taskRefsBackup;
+      if (countReferenceItems(refsBlock) < MIN_REFERENCES) {
+        if (o.provider === 'gemini') rotateSystemGeminiKey();
+        try {
+          const refsRaw = await call(buildReferencesPrompt(p, cfg, currentLang), null, {
+            temperature: 0.25,
+            maxTokens: 2500,
+          });
+          const retryRefs = normalizeReferencesBlock(refsRaw);
+          if (countReferenceItems(retryRefs) > countReferenceItems(refsBlock)) refsBlock = retryRefs;
+        } catch (errRefs) {
+          console.warn('References recovery failed:', errRefs);
         }
-      } catch (errRefs) {
-        console.warn('References recovery failed:', errRefs);
+      }
+      if (refsBlock && countReferenceItems(refsBlock) > concRefsCount) {
+        concResult = replaceReferences(concResult, refsBlock);
       }
     }
 

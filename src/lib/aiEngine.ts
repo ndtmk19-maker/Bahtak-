@@ -285,7 +285,33 @@ function buildFallbackPlan(topic, mabhathCount, matlabCount, lengthMode, lang) {
 function extractGeminiResponseText(data) {
     var parts = data && data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts;
     if (!parts) return '';
-    return parts.map(function(p) { return p.text || ''; }).join('');
+    // تجاهل أجزاء «التفكير» الداخلية إن أعادها النموذج حتى لا تختلط بمتن البحث
+    return parts.map(function(p) { return p && !p.thought ? (p.text || '') : ''; }).join('');
+}
+
+function extractGeminiFinishReason(data) {
+    return (data && data.candidates && data.candidates[0] && data.candidates[0].finishReason) || '';
+}
+
+// نماذج Flash تفعّل «التفكير» افتراضياً وتحتسب رموزه من maxOutputTokens، فينفد الحد قبل اكتمال النص
+// (مقدمة مبتورة، مبحث متوقف في منتصف جملة، أو سقوط قائمة المراجع). نعطّله لهذه المهام النصية الطويلة،
+// ونتذكر النماذج التي ترفض الخيار لنعيد الطلب بدونه مرة واحدة فقط.
+var THINKING_CONFIG_UNSUPPORTED = {};
+
+function buildGeminiGenConfig(model, temperature, maxTokens, allowThinkingConfig) {
+    var genConfig = {
+        temperature: typeof temperature === 'number' ? temperature : 0.35,
+        maxOutputTokens: maxTokens || 4096
+    };
+    if (allowThinkingConfig && /flash/i.test(model || '') && !THINKING_CONFIG_UNSUPPORTED[model]) {
+        genConfig.thinkingConfig = { thinkingBudget: 0 };
+    }
+    return genConfig;
+}
+
+function isThinkingConfigRejection(err) {
+    var msg = String((err && err.message) || '').toLowerCase();
+    return msg.indexOf('[400]') !== -1 && msg.indexOf('thinking') !== -1;
 }
 
 // استدعاء Google Gemini مع البث اللحظي والتجاوز التلقائي الذكي عند الضغط
@@ -293,6 +319,7 @@ async function fetchGeminiStreamWithFallback(apiKey, prompt, onChunk, config) {
     config = config || {};
     var temp = typeof config.temperature === 'number' ? config.temperature : 0.35;
     var maxTokens = config.maxTokens || 4096;
+    var onFinish = typeof config.onFinish === 'function' ? config.onFinish : null;
 
     var currentKey = getEffectiveGeminiKey(apiKey);
     var models = FAST_GEMINI_MODELS.slice();
@@ -305,7 +332,14 @@ async function fetchGeminiStreamWithFallback(apiKey, prompt, onChunk, config) {
         }
 
         try {
-            var streamRes = await callGeminiStreaming(currentKey, m, prompt, onChunk, temp, maxTokens);
+            var streamRes;
+            try {
+                streamRes = await callGeminiStreaming(currentKey, m, prompt, onChunk, temp, maxTokens, onFinish);
+            } catch (eThinking) {
+                if (!isThinkingConfigRejection(eThinking) || THINKING_CONFIG_UNSUPPORTED[m]) throw eThinking;
+                THINKING_CONFIG_UNSUPPORTED[m] = true;
+                streamRes = await callGeminiStreaming(currentKey, m, prompt, onChunk, temp, maxTokens, onFinish);
+            }
             if (streamRes && streamRes.trim()) {
                 return streamRes;
             }
@@ -322,7 +356,7 @@ async function fetchGeminiStreamWithFallback(apiKey, prompt, onChunk, config) {
             // إذا كان خطأ تجاوز الحصة المؤقت (429)، نقوم بتدوير المفتاح وتجربة البديل
             if (msg.includes('429') || msg.includes('quota') || msg.includes('resource_exhausted')) {
                 currentKey = rotateSystemGeminiKey();
-                await new Promise(function(resolve) { setTimeout(resolve, 1400); });
+                await new Promise(function(resolve) { setTimeout(resolve, 600); });
             }
 
             continue;
@@ -332,7 +366,7 @@ async function fetchGeminiStreamWithFallback(apiKey, prompt, onChunk, config) {
     // محاولة أخيرة عبر الاتصال المباشر غير التدفقي
     for (var j = 0; j < models.length; j++) {
         try {
-            var directRes = await callGeminiDirect(currentKey, models[j], prompt, temp, maxTokens);
+            var directRes = await callGeminiDirect(currentKey, models[j], prompt, temp, maxTokens, onFinish);
             if (directRes && directRes.trim()) return directRes;
         } catch (eDirect) {
             lastErr = eDirect;
@@ -343,16 +377,13 @@ async function fetchGeminiStreamWithFallback(apiKey, prompt, onChunk, config) {
 }
 
 // دالة البث اللحظي لـ Gemini عبر Server-Sent Events (SSE) مع محلل متين
-async function callGeminiStreaming(apiKey, model, prompt, onChunk, temperature, maxTokens) {
+async function callGeminiStreaming(apiKey, model, prompt, onChunk, temperature, maxTokens, onFinish) {
     var useServerProxy = isUsingSystemKey(apiKey);
     var url = useServerProxy
         ? getGeminiProxyEndpoint()
         : 'https://generativelanguage.googleapis.com/v1beta/models/' + model + ':streamGenerateContent?alt=sse&key=' + encodeURIComponent(apiKey);
 
-    var genConfig = {
-        temperature: typeof temperature === 'number' ? temperature : 0.35,
-        maxOutputTokens: maxTokens || 4096
-    };
+    var genConfig = buildGeminiGenConfig(model, temperature, maxTokens, true);
 
     var payload = {
         contents: [
@@ -392,6 +423,7 @@ async function callGeminiStreaming(apiKey, model, prompt, onChunk, temperature, 
         if (!res.body || typeof res.body.getReader !== 'function') {
             var directData = await res.json();
             var fallbackText = extractGeminiResponseText(directData);
+            if (onFinish) onFinish(extractGeminiFinishReason(directData));
             if (typeof onChunk === 'function' && fallbackText) onChunk(fallbackText, fallbackText);
             return fallbackText;
         }
@@ -400,6 +432,40 @@ async function callGeminiStreaming(apiKey, model, prompt, onChunk, temperature, 
         var decoder = new TextDecoder('utf-8');
         var accumulated = '';
         var buffer = '';
+        var finishReason = '';
+
+        var consumeEventJson = function(jsonStr) {
+            if (!jsonStr || jsonStr === '[DONE]') return;
+            try {
+                var parsed = JSON.parse(jsonStr);
+                var cand = parsed.candidates && parsed.candidates[0];
+                if (cand && cand.finishReason) finishReason = cand.finishReason;
+                var parts = cand && cand.content && cand.content.parts;
+                if (!parts) return;
+                for (var p = 0; p < parts.length; p++) {
+                    if (parts[p].thought) continue;
+                    var piece = parts[p].text || '';
+                    if (piece) {
+                        accumulated += piece;
+                        if (typeof onChunk === 'function') {
+                            onChunk(piece, accumulated);
+                        }
+                    }
+                }
+            } catch (eJson) {
+                // تجاهل أي جزء غير مكتمل بعد
+            }
+        };
+
+        var extractEventJson = function(eventText) {
+            return eventText
+                .split(/\r?\n/)
+                .map(function(l) { return l.trim(); })
+                .filter(function(l) { return l.indexOf('data:') === 0; })
+                .map(function(l) { return l.replace(/^data:\s*/, ''); })
+                .join('\n')
+                .trim();
+        };
 
         while (true) {
             var r = await reader.read();
@@ -414,69 +480,26 @@ async function callGeminiStreaming(apiKey, model, prompt, onChunk, temperature, 
             for (var i = 0; i < events.length; i++) {
                 var eventText = events[i].trim();
                 if (!eventText) continue;
-
-                // تجميع كافة أسطر data: في هذا الحدث
-                var jsonStr = eventText
-                    .split(/\r?\n/)
-                    .map(function(l) { return l.trim(); })
-                    .filter(function(l) { return l.indexOf('data:') === 0; })
-                    .map(function(l) { return l.replace(/^data:\s*/, ''); })
-                    .join('\n')
-                    .trim();
-
-                if (!jsonStr || jsonStr === '[DONE]') continue;
-
-                try {
-                    var parsed = JSON.parse(jsonStr);
-                    var candidates = parsed.candidates;
-                    if (candidates && candidates[0] && candidates[0].content && candidates[0].content.parts) {
-                        var parts = candidates[0].content.parts;
-                        for (var p = 0; p < parts.length; p++) {
-                            var piece = parts[p].text || '';
-                            if (piece) {
-                                accumulated += piece;
-                                if (typeof onChunk === 'function') {
-                                    onChunk(piece, accumulated);
-                                }
-                            }
-                        }
-                    }
-                } catch (eJson) {
-                    // تجاهل أي جزء غير مكتمل بعد
-                }
+                consumeEventJson(extractEventJson(eventText));
             }
         }
 
-        // فحص البقايا إن وجدت
+        // فحص البقايا إن وجدت (بجميع أجزائها وليس الجزء الأول فقط)
+        buffer += decoder.decode();
         if (buffer.trim()) {
-            var trailingJson = buffer
-                .split(/\r?\n/)
-                .map(function(l) { return l.trim(); })
-                .filter(function(l) { return l.indexOf('data:') === 0; })
-                .map(function(l) { return l.replace(/^data:\s*/, ''); })
-                .join('\n')
-                .trim();
-            if (trailingJson && trailingJson !== '[DONE]') {
-                try {
-                    var pEnd = JSON.parse(trailingJson);
-                    var cEnd = pEnd.candidates && pEnd.candidates[0] && pEnd.candidates[0].content && pEnd.candidates[0].content.parts && pEnd.candidates[0].content.parts[0] && pEnd.candidates[0].content.parts[0].text;
-                    if (cEnd) {
-                        accumulated += cEnd;
-                        if (typeof onChunk === 'function') onChunk(cEnd, accumulated);
-                    }
-                } catch (e) {}
-            }
+            consumeEventJson(extractEventJson(buffer));
         }
 
         // إذا تعذر البث بالكامل أو انقطع عند بضعة أحرف فقط، نطلب النص عبر generateContent المباشر
         if (accumulated.trim().length < 25) {
-            var directFallback = await callGeminiDirect(apiKey, model, prompt, temperature, maxTokens);
+            var directFallback = await callGeminiDirect(apiKey, model, prompt, temperature, maxTokens, onFinish);
             if (directFallback && directFallback.trim().length > accumulated.trim().length) {
                 if (typeof onChunk === 'function') onChunk(directFallback, directFallback);
                 return directFallback;
             }
         }
 
+        if (onFinish) onFinish(finishReason);
         return accumulated;
 
     } finally {
@@ -485,15 +508,12 @@ async function callGeminiStreaming(apiKey, model, prompt, onChunk, temperature, 
 }
 
 // استدعاء Gemini غير تدفقي كاحتياطي
-async function callGeminiDirect(apiKey, model, prompt, temperature, maxTokens) {
+async function callGeminiDirect(apiKey, model, prompt, temperature, maxTokens, onFinish) {
     var useServerProxy = isUsingSystemKey(apiKey);
     var url = useServerProxy
         ? getGeminiProxyEndpoint()
         : 'https://generativelanguage.googleapis.com/v1beta/models/' + model + ':generateContent?key=' + encodeURIComponent(apiKey);
-    var genConfig = {
-        temperature: typeof temperature === 'number' ? temperature : 0.35,
-        maxOutputTokens: maxTokens || 4096
-    };
+    var genConfig = buildGeminiGenConfig(model, temperature, maxTokens, true);
 
     var payload = {
         contents: [{ parts: [{ text: prompt }] }],
@@ -525,6 +545,7 @@ async function callGeminiDirect(apiKey, model, prompt, temperature, maxTokens) {
         var data = await res.json();
         var text = extractGeminiResponseText(data);
         if (!text || !text.trim()) throw new Error('استجابة فارغة من النموذج.');
+        if (typeof onFinish === 'function') onFinish(extractGeminiFinishReason(data));
         return text;
     } finally {
         clearTimeout(timer);
@@ -532,7 +553,7 @@ async function callGeminiDirect(apiKey, model, prompt, temperature, maxTokens) {
 }
 
 // استدعاء OpenAI / Groq / OpenRouter مع البث اللحظي
-async function fetchOpenAiStreamWithFallback(apiKey, endpoint, model, prompt, onChunk, temperature, maxTokens) {
+async function fetchOpenAiStreamWithFallback(apiKey, endpoint, model, prompt, onChunk, temperature, maxTokens, onFinish) {
     var controller = new AbortController();
     var timeoutId = setTimeout(function() { controller.abort(); }, 40000);
 
@@ -565,13 +586,16 @@ async function fetchOpenAiStreamWithFallback(apiKey, endpoint, model, prompt, on
 
         if (!res.body || typeof res.body.getReader !== 'function') {
             var data = await res.json();
-            return data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
+            var directChoice = data.choices && data.choices[0];
+            if (typeof onFinish === 'function') onFinish(directChoice && directChoice.finish_reason === 'length' ? 'MAX_TOKENS' : ((directChoice && directChoice.finish_reason) || ''));
+            return directChoice && directChoice.message && directChoice.message.content;
         }
 
         var reader = res.body.getReader();
         var decoder = new TextDecoder('utf-8');
         var accumulated = '';
         var buffer = '';
+        var openAiFinish = '';
 
         while (true) {
             var r = await reader.read();
@@ -588,6 +612,8 @@ async function fetchOpenAiStreamWithFallback(apiKey, endpoint, model, prompt, on
                     if (!jsonStr || jsonStr === '[DONE]') continue;
                     try {
                         var parsed = JSON.parse(jsonStr);
+                        var choice0 = parsed.choices && parsed.choices[0];
+                        if (choice0 && choice0.finish_reason) openAiFinish = choice0.finish_reason;
                         var delta = parsed.choices && parsed.choices[0] && parsed.choices[0].delta && parsed.choices[0].delta.content;
                         if (delta) {
                             accumulated += delta;
@@ -606,6 +632,7 @@ async function fetchOpenAiStreamWithFallback(apiKey, endpoint, model, prompt, on
             throw new Error('لم يرجع تدفق الـ API أي محتوى.');
         }
 
+        if (typeof onFinish === 'function') onFinish(openAiFinish === 'length' ? 'MAX_TOKENS' : openAiFinish);
         return accumulated;
 
     } finally {
@@ -617,29 +644,32 @@ export function fetchAiText(provider, apiKey, prompt, onChunk, options, customUr
     options = options || {};
     var temp = typeof options.temperature === 'number' ? options.temperature : 0.35;
     var maxTokens = options.maxTokens || 4096;
+    // اختياري: يُستدعى بسبب انتهاء التوليد (مثل MAX_TOKENS) لاكتشاف البتر دون تغيير قيمة الإرجاع
+    var onFinish = typeof options.onFinish === 'function' ? options.onFinish : undefined;
 
     if (provider === 'gemini') {
         return fetchGeminiStreamWithFallback(apiKey, prompt, onChunk, {
             temperature: temp,
             maxTokens: maxTokens,
-            onModelSelect: options.onModelSelect
+            onModelSelect: options.onModelSelect,
+            onFinish: onFinish
         });
     } else if (provider === 'groq') {
         if (options.onModelSelect) options.onModelSelect('llama-3.3-70b-versatile');
-        return fetchOpenAiStreamWithFallback(apiKey, 'https://api.groq.com/openai/v1/chat/completions', 'llama-3.3-70b-versatile', prompt, onChunk, temp, maxTokens)
+        return fetchOpenAiStreamWithFallback(apiKey, 'https://api.groq.com/openai/v1/chat/completions', 'llama-3.3-70b-versatile', prompt, onChunk, temp, maxTokens, onFinish)
             .catch(function(eGroq) {
                 console.warn('Groq primary failed, fallback to 8B:', eGroq.message);
                 if (options.onModelSelect) options.onModelSelect('llama-3.1-8b-instant');
-                return fetchOpenAiStreamWithFallback(apiKey, 'https://api.groq.com/openai/v1/chat/completions', 'llama-3.1-8b-instant', prompt, onChunk, temp, maxTokens);
+                return fetchOpenAiStreamWithFallback(apiKey, 'https://api.groq.com/openai/v1/chat/completions', 'llama-3.1-8b-instant', prompt, onChunk, temp, maxTokens, onFinish);
             });
     } else if (provider === 'openai') {
         if (options.onModelSelect) options.onModelSelect('gpt-4o-mini');
-        return fetchOpenAiStreamWithFallback(apiKey, 'https://api.openai.com/v1/chat/completions', 'gpt-4o-mini', prompt, onChunk, temp, maxTokens);
+        return fetchOpenAiStreamWithFallback(apiKey, 'https://api.openai.com/v1/chat/completions', 'gpt-4o-mini', prompt, onChunk, temp, maxTokens, onFinish);
     }
     var url = (customUrl || '').trim() || 'https://openrouter.ai/api/v1/chat/completions';
     var model = (customModel || '').trim() || 'openrouter/auto';
     if (options.onModelSelect) options.onModelSelect(model);
-    return fetchOpenAiStreamWithFallback(apiKey, url, model, prompt, onChunk, temp, maxTokens);
+    return fetchOpenAiStreamWithFallback(apiKey, url, model, prompt, onChunk, temp, maxTokens, onFinish);
 }
 
 // صياغة خطة بحث أكاديمي دقيقة وواقعية بعدد المباحث والمطالب الدقيق دون أي تكرار (مع دعم الفرنسية والإنجليزية)
@@ -958,7 +988,7 @@ export function cleanIntroText(txt, lang) {
 
     // 6. إذا كان هناك سطر نقطي منفرد يحتوي على سؤال رئيسي ينتهي بـ ؟
     body = body.replace(
-        /\n\s*(?:[-*•]|\d+[\.\)-])\s*((?:ما|ماذا|كيف|هل|إلى\s+أي\s+مدى|لماذا|أين|متى|من|فما|فكيف)\s+[^\n]+[؟?])/gi,
+        /\n\s*(?:[-*•]|\d+[\.\)-])\s*((?:ما|ماذا|كيف|هل|إلى\s+أي\s+مدى|لماذا|أين|متى|من|فما|فكيف)\s+[^\n]+[؟?])\s*(?=\n|$)/gi,
         '\n\nوتتحدد إشكالية هذا البحث في التساؤل الجوهري التالي: $1'
     );
 
@@ -968,10 +998,11 @@ export function cleanIntroText(txt, lang) {
     // 8. تحويل أي علامات استفهام لاتينية ? إلى عربية ؟
     body = body.replace(/([؟?])+/g, '؟');
 
-    // 9. إذا كانت فقرة الإشكالية لا تنتهي بعلامة استفهام، نضيف علامة الاستفهام العربية
-    body = body.replace(/((?:الإشكالية|إشكالية\s+البحث|طرح\s+الإشكالية)[^:\n]*:\s*[^\n]+?)(?=[.\s]*$)/gm, function(match) {
+    // 9. إذا كان سطر الإشكالية الصريح (عبارة تمهيد قصيرة ثم نقطتان) لا ينتهي بعلامة استفهام، نضيفها
+    // (التقييد بـ 60 حرفاً يمنع إلحاق ؟ بفقرات تمهيدية عادية تذكر كلمة «الإشكالية» وفيها نقطتان)
+    body = body.replace(/((?:الإشكالية|إشكالية\s+البحث|طرح\s+الإشكالية)[^:\n؟?.]{0,60}:\s*[^\n]+?)(?=[.\s]*$)/gm, function(match) {
         var trimmed = match.trim();
-        if (!trimmed.endsWith('؟')) {
+        if (!trimmed.endsWith('؟') && trimmed.length <= 420) {
             return trimmed.replace(/[.\s]+$/, '') + '؟';
         }
         return match;
@@ -981,18 +1012,25 @@ export function cleanIntroText(txt, lang) {
     body = body.replace(/\n\s*[-*•]\s*(?=وتتحدد إشكالية)/g, '\n');
 
     // 11. الشرط الصارم: الإشكالية هي آخر كتابة في متن المقدمة تماماً (حذف أي نصوص أو عناوين أو فقرات بعدها)
-    var probRegexes = [
-        /(?:(?:وتتحدد|وتتمحور|وانطلاقاً\s+مما\s+سبق،?\s*تتحدد|بناءً\s+على\s+ما\s+تقدم،?\s*تطرح|ومن\s+هنا\s+تتحدد|ويمكن\s+صياغة|وتتبلور)\s+(?:إشكالية|الإشكالية)|(?:طرح\s+)?(?:الإشكالية|إشكالية\s+البحث)|التساؤل\s+الرئيسي)[^:\n]*:?[^\n؟?]*[؟?]/i,
-        /(?:الإشكالية|إشكالية)[^؟?]*[؟?]/i,
-        /\b(?:ما|ماذا|كيف|هل|إلى\s+أي\s+مدى|لماذا|أين|متى|من|فما|فكيف)\s+[^؟?\n]+؟/i
+    // نعتمد «آخر» تطابق لا أوله: أي سؤال بلاغي أو ذكر عابر لكلمة «إشكالية» في التمهيد لا يقصّ المقدمة،
+    // ولا نقصّ إلا إذا جاءت الإشكالية في الجزء الأخير من المتن وبقي بعد القص معظم النص.
+    // (لا نستخدم \b لأنه لا يعمل مع الحروف العربية في JavaScript)
+    var probRules = [
+        { re: /(?:(?:وتتحدد|وتتمحور|وانطلاقاً\s+مما\s+سبق،?\s*تتحدد|بناءً\s+على\s+ما\s+تقدم،?\s*تطرح|ومن\s+هنا\s+تتحدد|ويمكن\s+صياغة|وتتبلور)\s+(?:إشكالية|الإشكالية)|(?:طرح\s+)?(?:الإشكالية|إشكالية\s+البحث)|التساؤل\s+(?:الرئيسي|الجوهري))[^:\n؟?]{0,160}:?[^\n؟?]*[؟?]/gi, minRatio: 0.35 },
+        { re: /(?:الإشكالية|إشكالية)[^؟?\n]{0,400}[؟?]/gi, minRatio: 0.5 },
+        { re: /(?:^|[\s،.:«(])(?:ما|ماذا|كيف|هل|إلى\s+أي\s+مدى|لماذا|أين|متى|فما|فكيف)\s+[^؟?\n]+؟/gi, minRatio: 0.6 }
     ];
 
-    for (var i = 0; i < probRegexes.length; i++) {
-        var matchProb = body.match(probRegexes[i]);
-        if (matchProb && typeof matchProb.index === 'number') {
-            var endPos = matchProb.index + matchProb[0].length;
-            // لا نقصّ المقدمة إذا ظهر التساؤل مبكراً جداً قبل اكتمال فقرات التمهيد
-            if (endPos >= 140 && (i < 2 || endPos >= body.length * 0.45)) {
+    for (var i = 0; i < probRules.length; i++) {
+        var lastProb = null;
+        var probIter = body.matchAll(probRules[i].re);
+        for (var pm of probIter) lastProb = pm;
+        if (lastProb && typeof lastProb.index === 'number') {
+            var endPos = lastProb.index + lastProb[0].length;
+            var tailText = body.substring(endPos).trim();
+            // لا قصّ إذا لم يبق بعد الإشكالية ما يُحذف، أو ظهرت مبكراً جداً قبل اكتمال فقرات التمهيد
+            if (!tailText) break;
+            if (endPos >= 140 && endPos >= body.length * probRules[i].minRatio) {
                 body = body.substring(0, endPos).trim();
                 break;
             }
@@ -1143,6 +1181,7 @@ export function buildMabhathPrompt(plan, mb, targetWordsPerMb, cfg, caseStudyReq
     '(يمكن أن يرد الجدول أو الشكل البياني — إن اقتضاه المطلب — داخل المتن قبل قسم الهوامش، ويأخذ ترقيماً تسلسلياً يبدأ من (01)).\n' +
     '3. كرر نفس البنية العلمية المفصلة لجميع المطالب الـ ' + mtCount + ' كاملة وصولاً إلى كتابة (' + lastMatlabTitle + ') بالكامل مع قسم الهوامش الخاص به.\n' +
     '4. لا تكتب مقدمة عامة ولا خاتمة ولا تكتب عنوان مبحث آخر غير (' + mb.title + ').' +
+    '\n- اكتب عنوان كل مطلب مرة واحدة فقط وبالصياغة الحرفية أعلاه دون تعديل إملائي، ولا تُعد كتابة أي مطلب أنهيته، واختم كل فقرة بجملة تامة.' +
     (caseStudyRequested ? '\n5. تخصص دراسة الحالة التطبيقية في قسم مستقل لاحق بعد المباحث؛ لذا ركّز في هذا المبحث على التحليل العلمي والمفاهيمي والتنظيمي لمطالبه دون استباق دراسة الحالة.' : '');
 }
 
@@ -1189,6 +1228,7 @@ export function buildMissingMatalibPrompt(plan, mb, missingMatalib, perMatlabWor
     'المطالب المطلوب كتابتها الآن حصراً دون نقصان:\n' + list + '\n\n' +
     'الشروط الصارمة:\n' +
     '1. لا تعد كتابة عنوان المبحث ولا المقدمة ولا المطالب السابقة.\n' +
+    '   - لا تكتب أي مطلب غير المذكور أعلاه، واكتب عنوان كل مطلب مرة واحدة فقط بصيغته الحرفية دون أي تعديل.\n' +
     '2. ابدأ السطر الأول مباشرة بكتابة هذا العنوان حرفياً في سطر مستقل دون أي أرقام قبله (مثل 1.) ودون علامات ** أو #:\n' + firstExpectedTitle + '\n' +
     '3. التزم بكتابة عنوان كل مطلب ناقص كما هو حرفياً في سطر مستقل، ثم اكتب تحته نحو ' + Math.max(perMatlabWords || 0, (cfg && cfg.minMatlabWords) || 400) + ' كلمة (' + cfg.matlabParagraphs + ') متبوعاً بقسم:\n' +
     'الهوامش:\n' +

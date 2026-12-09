@@ -135,12 +135,17 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
           lastErrorPayload = { error: { message: errText || upstream.statusText } };
         }
 
-        // Rotate on quota/rate-limit, invalid/revoked key, or transient server error
+        // Rotate on quota/rate-limit, invalid/revoked key, or transient server error.
+        // A 400 is only key-specific when Google reports an invalid key; other 400s (bad
+        // generationConfig, unsupported option) fail identically on every key, so return
+        // immediately and let the client adjust instead of burning time on every key.
+        const isKeyError400 =
+          upstream.status === 400 && /api[_\s-]?key|API_KEY_INVALID/i.test(errText);
         if (
           upstream.status === 429 ||
           upstream.status === 403 ||
           upstream.status === 401 ||
-          upstream.status === 400 ||
+          isKeyError400 ||
           upstream.status >= 500
         ) {
           continue;
