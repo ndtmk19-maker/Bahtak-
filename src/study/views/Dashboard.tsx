@@ -53,7 +53,7 @@ export default function Dashboard() {
   return (
     <div className="animate-rise">
       <PageHeader
-        eyebrow="Bahtek Study — فضاء المراجعة الذكية"
+        eyebrow="Bahtek Study — مساعد الامتحانات"
         title="لوحة المراجعة"
         desc="كل الأرقام هنا محسوبة من نشاطك الفعلي: إجاباتك، مراجعاتك، وامتحاناتك التجريبية — لا تقديرات عشوائية."
         actions={

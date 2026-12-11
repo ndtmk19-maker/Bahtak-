@@ -230,7 +230,7 @@ export function AppHeader({ isDesktop }: { isDesktop: boolean }) {
             <div className="flex items-center gap-2.5">
               <span className="flex items-center gap-2 rounded-full border border-black/10 dark:border-white/10 bg-black/[0.04] dark:bg-white/[0.06] px-3.5 py-1 text-[0.78rem] font-bold text-neutral-800 dark:text-neutral-200 shadow-xs backdrop-blur-md">
                 <GraduationCap className="size-4 text-neutral-700 dark:text-neutral-300" />
-                <span>فضاء المراجعة الذكية</span>
+                <span>مساعد الامتحانات</span>
               </span>
               <button
                 type="button"
@@ -461,7 +461,7 @@ function MoreMenu({
             ) : (
               <>
                 <GraduationCap className="size-5 text-zinc-800 dark:text-zinc-200" />
-                فضاء المراجعة الذكية
+                مساعد الامتحانات
                 <span className="mr-auto rounded-full bg-black/5 dark:bg-white/10 px-1.5 text-[0.62rem] font-bold text-zinc-700 dark:text-zinc-300">
                   جديد
                 </span>

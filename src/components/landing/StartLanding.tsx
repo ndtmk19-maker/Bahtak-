@@ -205,7 +205,7 @@ export function StartLanding() {
           <span className="grid size-8 place-items-center rounded-full bg-zinc-900 text-white dark:bg-white dark:text-zinc-950 transition-transform group-hover:scale-105">
             <GraduationCap className="size-4" />
           </span>
-          <span>فضاء المراجعة الذكية — حضّر امتحانات جانفي</span>
+          <span>مساعد الامتحانات — ملخصات، كويزات، وبطاقات حفظ</span>
           <span className="rounded-full bg-black/5 dark:bg-white/10 px-2 py-0.5 text-[0.64rem]">جديد</span>
         </button>
         </>
