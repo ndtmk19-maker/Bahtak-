@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { Presentation } from 'lucide-react';
+import { GraduationCap, Presentation } from 'lucide-react';
 import { BackgroundPaths } from '../ui/background-paths';
 import { MetallicButton } from '../ui/metallic-button';
 import { useUI } from '../../state/UIContext';
@@ -139,6 +139,11 @@ export function StartLanding() {
     setShowLanding(false);
   };
 
+  const handleStudy = () => {
+    setProduct('study');
+    setShowLanding(false);
+  };
+
   const handleAddReview = () => {
     setFeedbackOpen(true);
   };
@@ -158,6 +163,7 @@ export function StartLanding() {
       onContinueSaved={handleContinue}
       onLogoClick={handleLogoClick}
       secondaryAction={
+        <>
         <MetallicButton
           tone="secondary"
           ariaLabel="أو أنشئ عرضاً تقديمياً PowerPoint جديد"
@@ -191,6 +197,18 @@ export function StartLanding() {
             </>
           )}
         </MetallicButton>
+        <button
+          type="button"
+          onClick={handleStudy}
+          className="group inline-flex items-center gap-2.5 rounded-full border border-black/15 dark:border-white/15 bg-white/85 dark:bg-zinc-950/80 py-2 ps-2 pe-5 text-[0.84rem] font-bold text-zinc-900 dark:text-zinc-100 shadow-sm backdrop-blur transition hover:border-black/30 dark:hover:border-white/30 cursor-pointer sm:text-[0.92rem]"
+        >
+          <span className="grid size-8 place-items-center rounded-full bg-zinc-900 text-white dark:bg-white dark:text-zinc-950 transition-transform group-hover:scale-105">
+            <GraduationCap className="size-4" />
+          </span>
+          <span>فضاء المراجعة الذكية — حضّر امتحانات جانفي</span>
+          <span className="rounded-full bg-black/5 dark:bg-white/10 px-2 py-0.5 text-[0.64rem]">جديد</span>
+        </button>
+        </>
       }
       extraContent={
         <div id="reviews-section" className="w-full py-6 sm:py-10">

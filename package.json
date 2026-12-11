@@ -20,11 +20,15 @@
     "cobe": "^2.0.1",
     "framer-motion": "^14.10.1",
     "jspdf": "^4.2.1",
+    "jszip": "^3.10.2",
     "lucide-react": "^1.70.0",
+    "mammoth": "^1.13.1",
     "modern-screenshot": "^4.7.0",
+    "pdfjs-dist": "^5.7.284",
     "pptxgenjs": "^4.0.1",
     "react": "^19.0.0",
-    "react-dom": "^19.0.0"
+    "react-dom": "^19.0.0",
+    "tesseract.js": "^6.0.1"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.0.0",

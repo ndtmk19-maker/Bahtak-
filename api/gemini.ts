@@ -3,6 +3,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 export const maxDuration = 60;
 
 const ALLOWED_MODEL_RE = /^[a-zA-Z0-9._-]+$/;
+const MAX_BODY_BYTES = 22 * 1024 * 1024; // يدعم صور الدروس والتسجيلات الصوتية في فضاء المراجعة
 
 function getServerGeminiKeys(): string[] {
   const rawList = process.env.GEMINI_API_KEYS || "";
@@ -20,13 +21,16 @@ function getServerGeminiKeys(): string[] {
   return keys;
 }
 
-async function readJsonBody(req: IncomingMessage): Promise<Record<string, any>> {
+async function readJsonBody(req: IncomingMessage & { body?: unknown }): Promise<Record<string, any>> {
+  if (req.body && typeof req.body === "object") {
+    return req.body as Record<string, any>;
+  }
   const chunks: Buffer[] = [];
   let total = 0;
   for await (const chunk of req) {
     const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
     total += buf.length;
-    if (total > 2 * 1024 * 1024) {
+    if (total > MAX_BODY_BYTES) {
       throw new Error("Payload too large");
     }
     chunks.push(buf);

@@ -1,5 +1,9 @@
-import { Component, type ReactNode, useEffect, useRef } from 'react';
+import { Component, lazy, Suspense, type ReactNode, useEffect, useRef } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
+import { Loader2 } from 'lucide-react';
+
+// فضاء المراجعة يُحمَّل عند الحاجة فقط حتى لا يثقل نظام البحوث
+const StudyApp = lazy(() => import('./study/StudyApp'));
 
 class ErrorBoundary extends Component<{ children: ReactNode }, { hasError: boolean; error: Error | null }> {
   constructor(props: { children: ReactNode }) {
@@ -161,7 +165,17 @@ function Workspace() {
     <div className="print-shell flex h-dvh flex-col overflow-hidden bg-white text-zinc-900 dark:bg-zinc-950 dark:text-zinc-100">
       <AppHeader isDesktop={isDesktop} />
 
-      {product === 'slides' ? (
+      {product === 'study' ? (
+        <Suspense
+          fallback={
+            <div className="grid flex-1 place-items-center" role="status">
+              <Loader2 className="size-6 animate-spin text-zinc-500" />
+            </div>
+          }
+        >
+          <StudyApp />
+        </Suspense>
+      ) : product === 'slides' ? (
         /* نظام العروض التقديمية (PPTX) المبني على نفس محرك التحليل والتوليد */
         <PresentationStudio isDesktop={isDesktop} />
       ) : viewMode === 'wizard' ? (

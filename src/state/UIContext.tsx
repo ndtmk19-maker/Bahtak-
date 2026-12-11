@@ -4,8 +4,8 @@ export type SectionId = 'content' | 'cover' | 'plan' | 'pages' | 'style';
 export type MobileView = 'editor' | 'preview';
 export type ToastTone = 'success' | 'error' | 'info';
 export type ViewMode = 'wizard' | 'classic';
-/** النظامان المتكاملان في المنصة: إنشاء البحوث (Word/PDF) وإنشاء العروض التقديمية (PPTX) */
-export type Product = 'research' | 'slides';
+/** الأنظمة المتكاملة في المنصة: إنشاء البحوث (Word/PDF)، العروض التقديمية (PPTX)، وفضاء المراجعة الذكية */
+export type Product = 'research' | 'slides' | 'study';
 
 export interface Toast {
   id: number;
@@ -78,7 +78,8 @@ export function UIProvider({ children }: { children: ReactNode }) {
   const [wizardStep, setWizardStep] = useState<number>(1);
   const [product, setProductState] = useState<Product>(() => {
     try {
-      return localStorage.getItem('bahtak_product') === 'slides' ? 'slides' : 'research';
+      const saved = localStorage.getItem('bahtak_product');
+      return saved === 'slides' || saved === 'study' ? saved : 'research';
     } catch {
       return 'research';
     }

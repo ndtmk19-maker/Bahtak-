@@ -6,7 +6,9 @@ import {
   Download,
   FileDown,
   FileText,
+  GraduationCap,
   Home,
+  KeyRound,
   LayoutGrid,
   Languages,
   Loader2,
@@ -47,9 +49,11 @@ export function AppHeader({ isDesktop }: { isDesktop: boolean }) {
     setAdminModalOpen,
     product,
     setProduct,
+    openKeyGuide,
   } = useUI();
   const presentation = usePresentation();
   const isSlides = product === "slides";
+  const isStudy = product === "study";
   const resetApp = useResetApp();
   const [exporting, setExporting] = useState(false);
   const [exportingPdf, setExportingPdf] = useState(false);
@@ -222,7 +226,22 @@ export function AppHeader({ isDesktop }: { isDesktop: boolean }) {
 
       <div className="flex min-w-0 flex-1 items-center justify-center gap-2">
         {isDesktop &&
-          (isSlides ? (
+          (isStudy ? (
+            <div className="flex items-center gap-2.5">
+              <span className="flex items-center gap-2 rounded-full border border-black/10 dark:border-white/10 bg-black/[0.04] dark:bg-white/[0.06] px-3.5 py-1 text-[0.78rem] font-bold text-neutral-800 dark:text-neutral-200 shadow-xs backdrop-blur-md">
+                <GraduationCap className="size-4 text-neutral-700 dark:text-neutral-300" />
+                <span>فضاء المراجعة الذكية</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => setProduct("research")}
+                className="flex h-8 items-center gap-1.5 rounded-full border border-black/10 dark:border-white/10 bg-white/80 dark:bg-neutral-800/80 px-3 text-[0.76rem] font-semibold text-neutral-800 dark:text-neutral-200 shadow-xs transition hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
+              >
+                <FileText className="size-3.5" />
+                <span>نظام البحوث ➔</span>
+              </button>
+            </div>
+          ) : isSlides ? (
             <div className="flex items-center gap-2.5">
               <span className="flex items-center gap-2 rounded-full border border-black/10 dark:border-white/10 bg-black/[0.04] dark:bg-white/[0.06] px-3.5 py-1 text-[0.78rem] font-bold text-neutral-800 dark:text-neutral-200 shadow-xs backdrop-blur-md">
                 <Presentation className="size-4 text-neutral-700 dark:text-neutral-300" />
@@ -274,11 +293,21 @@ export function AppHeader({ isDesktop }: { isDesktop: boolean }) {
         <div className="hidden lg:inline-flex shrink-0">
           <LanguageSelector variant="compact" />
         </div>
-        {!isSlides && <SaveIndicator status={saveStatus} />}
+        {product === "research" && <SaveIndicator status={saveStatus} />}
 
         <span className="mx-1 hidden h-6 w-px bg-black/10 dark:bg-white/10 lg:block" />
 
-        {isSlides ? (
+        {isStudy ? (
+          <Button
+            variant="secondary"
+            icon={<KeyRound className="size-4" />}
+            onClick={() => openKeyGuide("مفتاح Gemini المجاني يفعّل الملخصات والاختبارات والمعلم وقراءة الصور في فضاء المراجعة. يُحفظ على جهازك فقط.")}
+            title="إعداد مفتاح الذكاء الاصطناعي"
+            className="max-sm:px-3"
+          >
+            <span className="max-sm:hidden">مفتاح الذكاء الاصطناعي</span>
+          </Button>
+        ) : isSlides ? (
           <Button
             variant="primary"
             icon={<Download className="size-4" />}
@@ -332,7 +361,9 @@ export function AppHeader({ isDesktop }: { isDesktop: boolean }) {
           onOpenLanding={() => setShowLanding(true)}
           onOpenAdmin={() => setAdminModalOpen(true)}
           isSlides={isSlides}
+          isStudy={isStudy}
           onToggleProduct={() => setProduct(isSlides ? "research" : "slides")}
+          onToggleStudy={() => setProduct(isStudy ? "research" : "study")}
           onPrint={print}
         />
       </div>
@@ -364,7 +395,9 @@ function MoreMenu({
   onOpenLanding,
   onOpenAdmin,
   isSlides,
+  isStudy,
   onToggleProduct,
+  onToggleStudy,
   onPrint,
 }: {
   onReset: () => void;
@@ -373,7 +406,9 @@ function MoreMenu({
   onOpenLanding: () => void;
   onOpenAdmin: () => void;
   isSlides: boolean;
+  isStudy: boolean;
   onToggleProduct: () => void;
+  onToggleStudy: () => void;
   onPrint: () => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -415,6 +450,31 @@ function MoreMenu({
             role="menuitem"
             onClick={() => {
               setOpen(false);
+              onToggleStudy();
+            }}
+          >
+            {isStudy ? (
+              <>
+                <FileText className="size-5 text-zinc-800 dark:text-zinc-200" />
+                الانتقال إلى نظام البحوث
+              </>
+            ) : (
+              <>
+                <GraduationCap className="size-5 text-zinc-800 dark:text-zinc-200" />
+                فضاء المراجعة الذكية
+                <span className="mr-auto rounded-full bg-black/5 dark:bg-white/10 px-1.5 text-[0.62rem] font-bold text-zinc-700 dark:text-zinc-300">
+                  جديد
+                </span>
+              </>
+            )}
+          </button>
+          {!isStudy && (
+          <button
+            type="button"
+            className={`${item} font-bold text-zinc-950 dark:text-white`}
+            role="menuitem"
+            onClick={() => {
+              setOpen(false);
               onToggleProduct();
             }}
           >
@@ -433,8 +493,10 @@ function MoreMenu({
               </>
             )}
           </button>
+          )}
 
           {/* اختيار لغة البحث للشاشات الصغيرة والمتوسطة */}
+          {!isStudy && (
           <div className="px-2.5 py-2 border-y border-black/10 dark:border-white/10 lg:hidden my-1">
             <div className="text-[0.72rem] font-bold text-zinc-500 dark:text-zinc-400 mb-1.5 flex items-center gap-1">
               <Languages className="size-3.5 text-zinc-600 dark:text-zinc-400" />
@@ -442,8 +504,9 @@ function MoreMenu({
             </div>
             <LanguageSelector variant="compact" className="w-full justify-center" />
           </div>
+          )}
 
-          {!isSlides && (
+          {!isSlides && !isStudy && (
             <>
               <button
                 type="button"
@@ -522,21 +585,23 @@ function MoreMenu({
               <Download className="mr-auto size-4 text-zinc-400" />
             </a>
           )}
-          <button
-            type="button"
-            className={`${item} text-red-600 hover:bg-red-50 dark:hover:bg-red-950/20`}
-            role="menuitem"
-            onClick={() => {
-              setOpen(false);
-              onReset();
-            }}
-          >
-            <RotateCcw className="size-5" />
-            {isSlides ? "إعادة تعيين وبدء عرض جديد" : "إعادة تعيين وبدء بحث جديد"}
-          </button>
+          {!isStudy && (
+            <button
+              type="button"
+              className={`${item} text-red-600 hover:bg-red-50 dark:hover:bg-red-950/20`}
+              role="menuitem"
+              onClick={() => {
+                setOpen(false);
+                onReset();
+              }}
+            >
+              <RotateCcw className="size-5" />
+              {isSlides ? "إعادة تعيين وبدء عرض جديد" : "إعادة تعيين وبدء بحث جديد"}
+            </button>
+          )}
           <div className="flex items-center gap-2 px-3 pt-2 pb-1.5 text-[0.7rem] text-zinc-500 dark:text-zinc-400">
             <CloudUpload className="size-3.5" />{" "}
-            {isSlides ? "يُحفظ عرضك تلقائياً في هذا المتصفح" : "يُحفظ بحثك تلقائياً في هذا المتصفح"}
+            {isStudy ? "دروسك ونتائجك محفوظة محلياً في هذا المتصفح" : isSlides ? "يُحفظ عرضك تلقائياً في هذا المتصفح" : "يُحفظ بحثك تلقائياً في هذا المتصفح"}
           </div>
           <div className="my-1 h-px bg-black/10 dark:bg-white/10" />
           <button
