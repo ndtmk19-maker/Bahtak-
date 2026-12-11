@@ -297,17 +297,7 @@ export function AppHeader({ isDesktop }: { isDesktop: boolean }) {
 
         <span className="mx-1 hidden h-6 w-px bg-black/10 dark:bg-white/10 lg:block" />
 
-        {isStudy ? (
-          <Button
-            variant="secondary"
-            icon={<KeyRound className="size-4" />}
-            onClick={() => openKeyGuide("مفتاح Gemini المجاني يفعّل الملخصات والاختبارات والمعلم وقراءة الصور في فضاء المراجعة. يُحفظ على جهازك فقط.")}
-            title="إعداد مفتاح الذكاء الاصطناعي"
-            className="max-sm:px-3"
-          >
-            <span className="max-sm:hidden">مفتاح الذكاء الاصطناعي</span>
-          </Button>
-        ) : isSlides ? (
+        {isStudy ? null : isSlides ? (
           <Button
             variant="primary"
             icon={<Download className="size-4" />}
