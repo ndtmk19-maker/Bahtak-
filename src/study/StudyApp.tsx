@@ -1,5 +1,5 @@
 import { lazy, Suspense, useMemo, type ReactNode } from 'react';
-import { BookOpen, CalendarDays, Gauge, GraduationCap, Layers, Moon, NotebookPen, Trophy, Wand2 } from 'lucide-react';
+import { BookOpen, CalendarDays, Gauge, Layers, Moon, NotebookPen, Trophy, Wand2 } from 'lucide-react';
 import { StudyProvider, useStudy, type StudyView } from './StudyContext';
 import { dueQueue } from './lib/srs';
 import { cx, Working } from './components/ui';
@@ -50,9 +50,13 @@ function Shell() {
     <div className="flex min-h-0 flex-1 bg-white dark:bg-zinc-950" dir="rtl">
       <aside className="no-print hidden w-60 shrink-0 flex-col border-l border-black/10 dark:border-white/10 px-3 py-5 lg:flex" aria-label="أقسام فضاء المراجعة">
         <div className="mb-5 flex items-center gap-2.5 px-2">
-          <span className="grid size-9 place-items-center rounded-xl bg-zinc-900 text-white dark:bg-white dark:text-zinc-950">
-            <GraduationCap className="size-5" />
-          </span>
+          <img
+            src="/app_icon.png"
+            alt="Bahtak Logo"
+            width={36}
+            height={36}
+            className="size-9 shrink-0 rounded-xl object-contain shadow-xs border border-black/10 dark:border-white/10"
+          />
           <div className="leading-tight">
             <div className="font-serif text-[1.1rem] font-bold text-zinc-950 dark:text-white">فضاء المراجعة</div>
             <div className="text-[0.68rem] font-semibold text-zinc-500">Bahtek Study</div>
