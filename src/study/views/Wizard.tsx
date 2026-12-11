@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import {
   ArrowLeft, ArrowRight, BookOpen, BrainCircuit, Camera, Check, ClipboardCheck, FileText, FileUp, GraduationCap, KeyRound, Layers,
-  ListChecks, Loader2, MessageCircle, Network, PenLine, Printer, RotateCcw, ScrollText, Sparkles, SquareCheck, Timer, Type, Upload, Wand2, X, Zap,
+  ListChecks, Loader2, MessageCircle, Network, PenLine, Plus, Printer, RotateCcw, ScrollText, Sparkles, SquareCheck, Timer, Type, Upload, Wand2, X, Zap,
   type LucideIcon,
 } from 'lucide-react';
 import { Button } from '../../components/ui/Button';
@@ -316,27 +316,71 @@ function StepInput({ onAnalyzed }: { onAnalyzed: () => void }) {
         <div className="mt-5">
           {mode !== 'title' ? (
             <>
-              <input ref={fileRef} type="file" multiple hidden accept={mode === 'image' ? IMAGE_ACCEPT : ACCEPT} {...(mode === 'image' ? { capture: 'environment' as const } : {})} onChange={(e) => e.target.files && addFiles(e.target.files)} />
-              <button
-                type="button"
-                onClick={() => fileRef.current?.click()}
-                onDragOver={(e) => { e.preventDefault(); setDrag(true); }}
-                onDragLeave={() => setDrag(false)}
-                onDrop={(e) => { e.preventDefault(); setDrag(false); addFiles(e.dataTransfer.files); }}
-                className={cx('flex w-full flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed px-4 py-8 text-center transition cursor-pointer', drag ? 'border-zinc-900 bg-black/[0.04] dark:border-white dark:bg-white/[0.06]' : 'border-black/15 dark:border-white/15 hover:bg-black/[0.03] dark:hover:bg-white/[0.04]')}
-              >
-                {mode === 'image' ? <Camera className="size-7 text-zinc-500" /> : <Upload className="size-7 text-zinc-500" />}
-                <span className="text-[0.92rem] font-bold">{mode === 'image' ? 'التقط صورة للدرس أو اختر صوراً' : 'اسحب ملف الدرس هنا أو اضغط للاختيار'}</span>
-                <span className="text-[0.74rem] text-zinc-500">{mode === 'image' ? 'مطبوع أو بخط اليد أو لقطة شاشة — يمكنك إضافة عدة صفحات' : 'يمكنك إضافة عدة ملفات للدرس نفسه'}</span>
-              </button>
-              {files.length > 0 && (
-                <div className="mt-3 flex flex-wrap gap-1.5">
-                  {files.map((f, i) => (
-                    <span key={i} className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-black/10 dark:border-white/10 bg-black/[0.03] dark:bg-white/[0.05] py-1 ps-3 pe-1 text-[0.76rem] font-semibold">
-                      <span className="truncate">{f.name}</span>
-                      <button type="button" aria-label={`إزالة ${f.name}`} onClick={() => setFiles(files.filter((_, k) => k !== i))} className="grid size-5 place-items-center rounded-full hover:bg-black/10 dark:hover:bg-white/15 cursor-pointer"><X className="size-3" /></button>
+              <input ref={fileRef} type="file" multiple hidden accept={mode === 'image' ? IMAGE_ACCEPT : ACCEPT} {...(mode === 'image' ? { capture: 'environment' as const } : {})} onChange={(e) => { if (e.target.files) { addFiles(e.target.files); e.target.value = ''; } }} />
+              {files.length === 0 ? (
+                <button
+                  type="button"
+                  onClick={() => fileRef.current?.click()}
+                  onDragOver={(e) => { e.preventDefault(); setDrag(true); }}
+                  onDragLeave={() => setDrag(false)}
+                  onDrop={(e) => { e.preventDefault(); setDrag(false); addFiles(e.dataTransfer.files); }}
+                  className={cx('flex w-full flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed px-4 py-8 text-center transition cursor-pointer', drag ? 'border-zinc-900 bg-black/[0.04] dark:border-white dark:bg-white/[0.06]' : 'border-black/15 dark:border-white/15 hover:bg-black/[0.03] dark:hover:bg-white/[0.04]')}
+                >
+                  {mode === 'image' ? <Camera className="size-7 text-zinc-500" /> : <Upload className="size-7 text-zinc-500" />}
+                  <span className="text-[0.92rem] font-bold">{mode === 'image' ? 'التقط صورة للدرس أو اختر صوراً' : 'اسحب ملف الدرس هنا أو اضغط للاختيار'}</span>
+                  <span className="text-[0.74rem] text-zinc-500">{mode === 'image' ? 'مطبوع أو بخط اليد أو لقطة شاشة — يمكنك إضافة عدة صفحات' : 'يمكنك إضافة عدة ملفات للدرس نفسه'}</span>
+                </button>
+              ) : (
+                <div
+                  onDragOver={(e) => { e.preventDefault(); setDrag(true); }}
+                  onDragLeave={() => setDrag(false)}
+                  onDrop={(e) => { e.preventDefault(); setDrag(false); addFiles(e.dataTransfer.files); }}
+                  className={cx('flex flex-col sm:flex-row items-stretch gap-3 rounded-2xl border p-3 transition', drag ? 'border-zinc-900 bg-black/[0.04] dark:border-white dark:bg-white/[0.06]' : 'border-black/10 dark:border-white/10 bg-black/[0.015] dark:bg-white/[0.02]')}
+                >
+                  <div className="flex flex-1 flex-col gap-2 min-w-0">
+                    {files.map((f, i) => {
+                      const sizeLabel = f.size >= 1024 * 1024 ? `${(f.size / (1024 * 1024)).toFixed(1)} MB` : `${Math.max(1, Math.round(f.size / 1024))} KB`;
+                      return (
+                        <div
+                          key={`${f.name}-${i}`}
+                          className="flex items-center justify-between gap-3 rounded-xl border border-emerald-500/35 bg-emerald-500/[0.08] px-4 py-3.5 shadow-2xs"
+                        >
+                          <div className="flex items-center gap-3 min-w-0">
+                            <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-emerald-600/15 text-emerald-700 dark:bg-emerald-400/15 dark:text-emerald-300">
+                              {mode === 'image' ? <Camera className="size-5" /> : <FileText className="size-5" />}
+                            </span>
+                            <div className="min-w-0">
+                              <div className="truncate text-[0.9rem] font-bold text-zinc-900 dark:text-zinc-100" dir="auto">{f.name}</div>
+                              <div className="mt-0.5 flex items-center gap-2 text-[0.74rem] font-medium text-emerald-700 dark:text-emerald-300">
+                                <span className="inline-flex items-center gap-1"><Check className="size-3.5" /> تمت الإضافة</span>
+                                <span className="text-zinc-400">•</span>
+                                <span className="text-zinc-500 dark:text-zinc-400">{sizeLabel}</span>
+                              </div>
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            aria-label={`إزالة ${f.name}`}
+                            onClick={() => setFiles(files.filter((_, k) => k !== i))}
+                            className="grid size-8 shrink-0 place-items-center rounded-lg border border-black/10 dark:border-white/10 bg-white/70 dark:bg-zinc-800/70 text-zinc-500 hover:text-red-600 hover:border-red-500/30 transition cursor-pointer"
+                            title="إزالة الملف"
+                          >
+                            <X className="size-4" />
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => fileRef.current?.click()}
+                    className="flex sm:w-48 shrink-0 flex-row sm:flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-black/15 dark:border-white/15 px-4 py-4 text-center text-zinc-700 dark:text-zinc-200 hover:border-zinc-900/40 dark:hover:border-white/40 hover:bg-black/[0.03] dark:hover:bg-white/[0.04] transition cursor-pointer"
+                  >
+                    <span className="grid size-9 place-items-center rounded-full bg-black/5 dark:bg-white/10">
+                      <Plus className="size-5" />
                     </span>
-                  ))}
+                    <span className="text-[0.84rem] font-bold">{mode === 'image' ? 'إضافة صورة أخرى' : 'إضافة ملف آخر'}</span>
+                  </button>
                 </div>
               )}
             </>
