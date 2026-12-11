@@ -166,6 +166,17 @@ function Stepper({ step, canGo, onGo, onFull }: { step: Step; canGo: (s: Step) =
 // ═════════════ الخطوة 1: إدخال الدرس ثم التحليل ═════════════
 type Stage = { label: string; status: 'wait' | 'run' | 'ok' | 'warn' | 'err'; detail?: string };
 
+function ImageThumb({ file }: { file: File }) {
+  const [src, setSrc] = useState<string>('');
+  useEffect(() => {
+    const url = URL.createObjectURL(file);
+    setSrc(url);
+    return () => URL.revokeObjectURL(url);
+  }, [file]);
+  if (!src) return <Camera className="size-5" />;
+  return <img src={src} alt={file.name} className="size-full rounded-xl object-cover" />;
+}
+
 function StepInput({ onAnalyzed }: { onAnalyzed: () => void }) {
   const { store, upsert, upsertMany, ai, go, prefs } = useStudy();
   const ui = useUI();
@@ -316,7 +327,18 @@ function StepInput({ onAnalyzed }: { onAnalyzed: () => void }) {
         <div className="mt-5">
           {mode !== 'title' ? (
             <>
-              <input ref={fileRef} type="file" multiple hidden accept={mode === 'image' ? IMAGE_ACCEPT : ACCEPT} {...(mode === 'image' ? { capture: 'environment' as const } : {})} onChange={(e) => { if (e.target.files) { addFiles(e.target.files); e.target.value = ''; } }} />
+              <input
+                ref={fileRef}
+                type="file"
+                multiple
+                hidden
+                accept={mode === 'image' ? IMAGE_ACCEPT : ACCEPT}
+                onChange={(e) => {
+                  const picked = Array.from(e.target.files || []);
+                  e.target.value = '';
+                  if (picked.length > 0) addFiles(picked);
+                }}
+              />
               {files.length === 0 ? (
                 <button
                   type="button"
@@ -346,8 +368,8 @@ function StepInput({ onAnalyzed }: { onAnalyzed: () => void }) {
                           className="flex items-center justify-between gap-3 rounded-xl border border-emerald-500/35 bg-emerald-500/[0.08] px-4 py-3.5 shadow-2xs"
                         >
                           <div className="flex items-center gap-3 min-w-0">
-                            <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-emerald-600/15 text-emerald-700 dark:bg-emerald-400/15 dark:text-emerald-300">
-                              {mode === 'image' ? <Camera className="size-5" /> : <FileText className="size-5" />}
+                            <span className="grid size-11 shrink-0 place-items-center overflow-hidden rounded-xl bg-emerald-600/15 text-emerald-700 dark:bg-emerald-400/15 dark:text-emerald-300">
+                              {f.type.startsWith('image/') ? <ImageThumb file={f} /> : mode === 'image' ? <Camera className="size-5" /> : <FileText className="size-5" />}
                             </span>
                             <div className="min-w-0">
                               <div className="truncate text-[0.9rem] font-bold text-zinc-900 dark:text-zinc-100" dir="auto">{f.name}</div>
