@@ -7,6 +7,7 @@ import {
 } from 'lucide-react';
 import { Button } from '../../components/ui/Button';
 import { useUI } from '../../state/UIContext';
+import { trackEvent } from '../../lib/analytics';
 import { useStudy, useWorkspaceData } from '../StudyContext';
 import { ACCEPT, ingestFile, ingestTopic } from '../lib/ingest';
 import { analyzeLesson, analyzeOffline, TOOL_IDS } from '../lib/analysis';
@@ -258,6 +259,12 @@ function StepInput({ onAnalyzed }: { onAnalyzed: () => void }) {
     }
     ws = { ...ws, title: title.trim() ? ws.title : analysis.title || ws.title, analysis, updatedAt: Date.now() };
     upsert('workspaces', ws);
+    trackEvent({
+      event_type: 'study_lesson',
+      topic: ws.title,
+      university: moduleName.trim() || undefined,
+      pages_count: pages || created.length || undefined,
+    });
     go('wizard', ws.id);
     setTimeout(onAnalyzed, 700);
   };
@@ -629,7 +636,7 @@ function StepChoose({ workspace, tool, setTool, opts, setOpts, onStart, onNewLes
 
 // ═════════════ الخطوة 3: إنشاء الأداة وعرضها ═════════════
 function StepRun({ workspace, tool, opts, onAnother, onNewLesson, onRetry }: { workspace: Workspace; tool: Tool; opts: Opts; onAnother: () => void; onNewLesson: () => void; onRetry: () => void }) {
-  const { upsert, upsertMany, ai, aiFail, log, go } = useStudy();
+  const { store, upsert, upsertMany, ai, aiFail, log, go } = useStudy();
   const ui = useUI();
   const { contentSources, pastExams, quizzes, activity, cards } = useWorkspaceData(workspace.id);
   const [status, setStatus] = useState<'gen' | 'ready' | 'error' | 'done'>(tool === 'tutor' || tool === 'teach' ? 'ready' : 'gen');
@@ -687,6 +694,13 @@ function StepRun({ workspace, tool, opts, onAnother, onNewLesson, onRetry }: { w
           upsert('exams', p);
           setPaper(p);
         }
+        const subjectName = store.subjects.find((s) => s.id === workspace.subjectId)?.name;
+        trackEvent({
+          event_type: 'study_generate',
+          topic: `${T.label} — ${workspace.title}`,
+          university: subjectName || undefined,
+          pages_count: T.types ? opts.count : undefined,
+        });
         setStatus('ready');
       } catch (e) {
         setError(e instanceof Error ? e.message : 'خطأ غير متوقع');

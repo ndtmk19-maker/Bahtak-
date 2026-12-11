@@ -200,9 +200,20 @@ export function AdminDashboardModal() {
     URL.revokeObjectURL(url);
   };
 
+  const studyEvents = useMemo(() => {
+    if (!stats?.events) return [];
+    return stats.events.filter(
+      (ev) => ev.event_type === 'study_lesson' || ev.event_type === 'study_generate',
+    );
+  }, [stats?.events]);
+
   const filteredEvents = useMemo(() => {
     if (!stats?.events) return [];
     return stats.events.filter((ev) => {
+      // عزل أحداث مساعد الامتحانات تماماً عن سجل البحوث والعروض التقديمية
+      if (ev.event_type === 'study_lesson' || ev.event_type === 'study_generate') {
+        return false;
+      }
       if (filterType === 'downloads_all') {
         if (
           ev.event_type !== 'export_pdf' &&
@@ -436,6 +447,74 @@ export function AdminDashboardModal() {
                   <span className="text-[0.66rem] text-zinc-400">تطبيق الأندرويد (.apk)</span>
                 </div>
               </div>
+            </div>
+
+            {/* قسم مستقل لإحصائيات مساعد الامتحانات (غير مختلط مع البحوث أو PowerPoint) */}
+            <div className="rounded-2xl border border-indigo-500/25 dark:border-indigo-400/25 bg-indigo-500/[0.03] dark:bg-indigo-400/[0.05] p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h4 className="font-bold text-xs sm:text-sm text-indigo-950 dark:text-indigo-200 flex items-center gap-2">
+                  <GraduationCap className="size-4 text-indigo-600 dark:text-indigo-400" />
+                  <span>إحصائيات مساعد الامتحانات</span>
+                </h4>
+                <span className="rounded-full border border-indigo-500/25 bg-indigo-500/10 px-2.5 py-0.5 text-[0.66rem] font-semibold text-indigo-700 dark:text-indigo-300">
+                  منفصلة تماماً عن البحوث والعروض
+                </span>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2.5">
+                <div className="rounded-xl border border-black/10 dark:border-white/10 bg-white/80 dark:bg-zinc-900/80 p-3 text-center">
+                  <span className="flex items-center justify-center gap-1 text-[0.7rem] font-semibold text-zinc-500 dark:text-zinc-400">
+                    <FileText className="size-3.5 text-indigo-600 dark:text-indigo-400" /> دروس محللة
+                  </span>
+                  <div className="mt-1.5 text-xl sm:text-2xl font-extrabold text-zinc-900 dark:text-white tabular-nums">
+                    {stats?.totalStudyLessons ?? 0}
+                  </div>
+                  <span className="text-[0.64rem] text-zinc-400">PDF / صور / عناوين</span>
+                </div>
+
+                <div className="rounded-xl border border-black/10 dark:border-white/10 bg-white/80 dark:bg-zinc-900/80 p-3 text-center">
+                  <span className="flex items-center justify-center gap-1 text-[0.7rem] font-semibold text-zinc-500 dark:text-zinc-400">
+                    <Sparkles className="size-3.5 text-indigo-600 dark:text-indigo-400" /> أدوات مولدة
+                  </span>
+                  <div className="mt-1.5 text-xl sm:text-2xl font-extrabold text-zinc-900 dark:text-white tabular-nums">
+                    {stats?.totalStudyGenerates ?? 0}
+                  </div>
+                  <span className="text-[0.64rem] text-zinc-400">كويزات، ملخصات، امتحانات</span>
+                </div>
+
+                <div className="rounded-xl border border-indigo-500/20 bg-indigo-500/[0.07] dark:bg-indigo-400/[0.1] p-3 text-center">
+                  <span className="flex items-center justify-center gap-1 text-[0.7rem] font-semibold text-indigo-700 dark:text-indigo-300">
+                    <GraduationCap className="size-3.5" /> إجمالي النشاط
+                  </span>
+                  <div className="mt-1.5 text-xl sm:text-2xl font-extrabold text-indigo-950 dark:text-white tabular-nums">
+                    {(stats?.totalStudyLessons ?? 0) + (stats?.totalStudyGenerates ?? 0)}
+                  </div>
+                  <span className="text-[0.64rem] text-indigo-600/80 dark:text-indigo-300/80">مساعد الامتحانات</span>
+                </div>
+              </div>
+
+              {studyEvents.length > 0 && (
+                <div className="max-h-44 overflow-y-auto rounded-xl border border-black/10 dark:border-white/10 bg-white/90 dark:bg-zinc-900/90 divide-y divide-black/5 dark:divide-white/5 scroll-thin">
+                  {studyEvents.slice(0, 20).map((ev, idx) => (
+                    <div key={ev.id || `study-${ev.created_at}-${idx}`} className="flex items-center justify-between gap-2 px-3 py-2 text-xs">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className={`grid size-6 shrink-0 place-items-center rounded-md text-[0.68rem] ${ev.event_type === 'study_lesson' ? 'bg-indigo-500/10 text-indigo-700 dark:text-indigo-300' : 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'}`}>
+                          {ev.event_type === 'study_lesson' ? '📘' : '🧠'}
+                        </span>
+                        <div className="min-w-0">
+                          <div className="font-bold text-zinc-900 dark:text-white truncate">{ev.topic || (ev.event_type === 'study_lesson' ? 'درس جديد' : 'أداة مراجعة')}</div>
+                          <div className="text-[0.66rem] text-zinc-400 truncate">
+                            {ev.university ? `${ev.university} · ` : ''}
+                            {ev.pages_count ? `${ev.pages_count} ${ev.event_type === 'study_lesson' ? 'صفحة' : 'عنصر'} · ` : ''}
+                            {ev.device || 'Desktop'}
+                          </div>
+                        </div>
+                      </div>
+                      <span className="shrink-0 text-[0.66rem] text-zinc-400">{formatRelativeDate(ev.created_at, stats?.serverNowMs)}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
 
             {/* توزيع الأجهزة ومستعملي المنصة */}

@@ -7,7 +7,9 @@ export type AnalyticsEventType =
   | 'export_pdf'
   | 'export_word'
   | 'export_pptx'
-  | 'download_apk';
+  | 'download_apk'
+  | 'study_lesson'
+  | 'study_generate';
 
 export interface ResearchEvent {
   id?: string;
@@ -163,6 +165,8 @@ export interface AnalyticsStats {
   totalPptxExports: number;
   totalApkDownloads: number;
   totalDownloads: number;
+  totalStudyLessons: number;
+  totalStudyGenerates: number;
   devices: {
     ios: number;
     android: number;
@@ -204,6 +208,8 @@ export async function getAnalyticsStats(): Promise<AnalyticsStats> {
     export_word: number | null;
     export_pptx: number | null;
     download_apk: number | null;
+    study_lesson: number | null;
+    study_generate: number | null;
     ios: number | null;
     android: number | null;
     desktop: number | null;
@@ -220,6 +226,8 @@ export async function getAnalyticsStats(): Promise<AnalyticsStats> {
         export_word,
         export_pptx,
         download_apk,
+        study_lesson,
+        study_generate,
         ios,
         android,
         desktop,
@@ -235,6 +243,8 @@ export async function getAnalyticsStats(): Promise<AnalyticsStats> {
         fetchExactCloudCount('event_type', 'export_word'),
         fetchExactCloudCount('event_type', 'export_pptx'),
         fetchExactCloudCount('event_type', 'download_apk'),
+        fetchExactCloudCount('event_type', 'study_lesson'),
+        fetchExactCloudCount('event_type', 'study_generate'),
         fetchExactCloudCount('device', 'iOS'),
         fetchExactCloudCount('device', 'Android'),
         fetchExactCloudCount('device', 'Desktop'),
@@ -250,6 +260,8 @@ export async function getAnalyticsStats(): Promise<AnalyticsStats> {
           export_word,
           export_pptx,
           download_apk,
+          study_lesson,
+          study_generate,
           ios,
           android,
           desktop,
@@ -390,6 +402,14 @@ export async function getAnalyticsStats(): Promise<AnalyticsStats> {
     cloudCounts?.download_apk != null
       ? cloudCounts.download_apk + countFromList(unsyncedLocal, 'download_apk')
       : countFromList(events, 'download_apk');
+  const totalStudyLessons =
+    cloudCounts?.study_lesson != null
+      ? cloudCounts.study_lesson + countFromList(unsyncedLocal, 'study_lesson')
+      : countFromList(events, 'study_lesson');
+  const totalStudyGenerates =
+    cloudCounts?.study_generate != null
+      ? cloudCounts.study_generate + countFromList(unsyncedLocal, 'study_generate')
+      : countFromList(events, 'study_generate');
 
   const totalDownloads = totalPdfExports + totalWordExports + totalPptxExports;
 
@@ -420,6 +440,8 @@ export async function getAnalyticsStats(): Promise<AnalyticsStats> {
     totalPptxExports,
     totalApkDownloads,
     totalDownloads,
+    totalStudyLessons,
+    totalStudyGenerates,
     devices,
   };
 }
