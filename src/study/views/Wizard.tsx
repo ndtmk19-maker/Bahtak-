@@ -18,6 +18,7 @@ import { uid } from '../lib/db';
 import type { Card, ExamAttempt, ExamPaper, Lang, LessonAnalysis, MapKind, MindMap, QuestionType, QuizSet, Source, Subject, Summary, SummaryMode, Workspace } from '../types';
 import { QuizPlayer } from '../components/QuizPlayer';
 import { CardReviewer } from '../components/CardReviewer';
+import { ThoughtLine } from '../components/ThoughtLine';
 import { MapView } from './ws/MapsTab';
 import { ExamReview, ExamRunner } from './ws/ExamTab';
 import TutorTab from './ws/TutorTab';
@@ -261,31 +262,35 @@ function StepInput({ onAnalyzed }: { onAnalyzed: () => void }) {
     setTimeout(onAnalyzed, 700);
   };
 
-  if (stages)
+  if (stages) {
+    const allDone = !failed && stages.every((s) => s.status === 'ok' || s.status === 'warn');
     return (
       <div className={cx(card, 'p-5 sm:p-7')} aria-live="polite">
-        <div className="mb-5 flex items-center gap-3">
-          <span className="grid size-11 place-items-center rounded-2xl bg-zinc-900 text-white dark:bg-white dark:text-zinc-950">
-            {failed ? <X className="size-5" /> : <Sparkles className="size-5" />}
-          </span>
-          <div>
-            <div className="text-[1rem] font-bold">{failed ? 'تعذّر تحليل الدرس' : 'نحلّل درسك…'}</div>
-            <div className="text-[0.78rem] text-zinc-500">{moduleName} · {year}</div>
-          </div>
+        <div className="mb-3 flex items-center justify-between gap-2 text-[0.76rem] text-zinc-500">
+          <span>{moduleName} · {year}</span>
         </div>
-        <ol className="flex flex-col gap-3">
-          {stages.map((s, i) => (
-            <li key={i} className="flex items-start gap-3">
-              <span className={cx('mt-0.5 grid size-6 shrink-0 place-items-center rounded-full', s.status === 'ok' ? 'bg-emerald-500/15 text-emerald-600' : s.status === 'warn' ? 'bg-amber-500/15 text-amber-600' : s.status === 'err' ? 'bg-red-500/15 text-red-600' : 'bg-black/5 dark:bg-white/10 text-zinc-500')}>
-                {s.status === 'run' ? <Loader2 className="size-3.5 animate-spin" /> : s.status === 'ok' || s.status === 'warn' ? <Check className="size-3.5" /> : s.status === 'err' ? <X className="size-3.5" /> : <span className="text-[0.68rem] font-bold">{i + 1}</span>}
-              </span>
-              <div className="min-w-0">
-                <div className={cx('text-[0.88rem] font-semibold', s.status === 'wait' && 'text-zinc-400')}>{s.label}</div>
-                {s.detail && <div className={cx('text-[0.74rem] leading-relaxed', s.status === 'err' ? 'text-red-600 dark:text-red-400' : 'text-zinc-500')}>{s.detail}</div>}
-              </div>
-            </li>
-          ))}
-        </ol>
+        <ThoughtLine
+          label="جاري قراءة الدرس وتحليله…"
+          doneLabel="تم تحليل الدرس بنجاح"
+          errorLabel="تعذّر تحليل الدرس"
+          working={!allDone && !failed}
+          failed={!!failed}
+          collapseOnSettle={false}
+        >
+          <ol className="flex flex-col gap-3">
+            {stages.map((s, i) => (
+              <li key={i} className="flex items-start gap-3">
+                <span className={cx('mt-0.5 grid size-6 shrink-0 place-items-center rounded-full', s.status === 'ok' ? 'bg-emerald-500/15 text-emerald-600' : s.status === 'warn' ? 'bg-amber-500/15 text-amber-600' : s.status === 'err' ? 'bg-red-500/15 text-red-600' : 'bg-black/5 dark:bg-white/10 text-zinc-500')}>
+                  {s.status === 'run' ? <Loader2 className="size-3.5 animate-spin" /> : s.status === 'ok' || s.status === 'warn' ? <Check className="size-3.5" /> : s.status === 'err' ? <X className="size-3.5" /> : <span className="text-[0.68rem] font-bold">{i + 1}</span>}
+                </span>
+                <div className="min-w-0">
+                  <div className={cx('text-[0.88rem] font-semibold', s.status === 'wait' && 'text-zinc-400')}>{s.label}</div>
+                  {s.detail && <div className={cx('text-[0.74rem] leading-relaxed', s.status === 'err' ? 'text-red-600 dark:text-red-400' : 'text-zinc-500')}>{s.detail}</div>}
+                </div>
+              </li>
+            ))}
+          </ol>
+        </ThoughtLine>
         {failed && (
           <div className="mt-5 flex flex-wrap gap-2">
             <Button variant="primary" icon={<RotateCcw className="size-4" />} onClick={() => setStages(null)}>تعديل والمحاولة مجدداً</Button>
@@ -294,6 +299,7 @@ function StepInput({ onAnalyzed }: { onAnalyzed: () => void }) {
         )}
       </div>
     );
+  }
 
   return (
     <div className="flex flex-col gap-4">
@@ -703,13 +709,25 @@ function StepRun({ workspace, tool, opts, onAnother, onNewLesson, onRetry }: { w
 
   if (status === 'gen')
     return (
-      <div className={cx(card, 'flex flex-col items-center gap-3 px-6 py-12 text-center')} role="status" aria-live="polite">
-        <span className="grid size-14 place-items-center rounded-2xl bg-zinc-900 text-white dark:bg-white dark:text-zinc-950"><T.icon className="size-6" /></span>
-        <Loader2 className="size-5 animate-spin text-zinc-500" />
-        <div className="text-[1rem] font-bold">نُعدّ {T.label} من درسك…</div>
-        <p className="max-w-[44ch] text-[0.8rem] leading-relaxed text-zinc-500">
-          {T.types ? 'نولّد الأسئلة من محتوى درسك، ثم نتحقق من الإجابات الصحيحة ونستبعد المكرر والمعيب.' : tool === 'exam' ? 'موضوع كامل بإجابات نموذجية وسلم تنقيط مجموعه 20 نقطة.' : 'نعتمد على صفحات درسك مع الإحالة إليها.'}
-        </p>
+      <div className={cx(card, 'flex flex-col items-start gap-4 p-6 sm:p-8')} role="status" aria-live="polite">
+        <div className="flex items-center gap-3">
+          <span className="grid size-12 place-items-center rounded-2xl bg-zinc-900 text-white dark:bg-white dark:text-zinc-950"><T.icon className="size-5" /></span>
+          <div className="text-[0.8rem] text-zinc-500">{workspace.title}</div>
+        </div>
+        <ThoughtLine
+          label={`نُعدّ ${T.label} من درسك…`}
+          doneLabel={`اكتمل إعداد ${T.label}`}
+          working={true}
+          steps={[
+            { label: 'استرجاع مفاهيم الدرس وصفحاته المرجعية', status: 'ok' },
+            {
+              label: `صياغة ${T.label} بالذكاء الاصطناعي`,
+              detail: T.types ? 'توليد الأسئلة من محتوى درسك والتحقق من الإجابات الصحيحة' : tool === 'exam' ? 'إعداد موضوع كامل بسلم تنقيط 20 نقطة' : 'تنظيم الأفكار مع الإحالة إلى الصفحات',
+              status: 'run',
+            },
+            { label: 'التنسيق النهائي وتجهيز العرض التفاعلي', status: 'wait' },
+          ]}
+        />
       </div>
     );
 
