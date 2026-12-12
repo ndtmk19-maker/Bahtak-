@@ -1,6 +1,8 @@
 .thought-line {
   --tl-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --tl-shimmer: 1.8s;
+  --tl-ink: #18181b;
+  --tl-shine: #a1a1aa;
   display: inline-flex;
   flex-direction: column;
   align-items: flex-start;
@@ -8,6 +10,11 @@
   font-family: inherit;
   font-weight: 600;
   line-height: 1.3;
+}
+
+.dark .thought-line {
+  --tl-ink: #f4f4f5;
+  --tl-shine: #71717a;
 }
 
 .thought-line__head {
@@ -48,15 +55,16 @@
 .thought-line__label[data-shimmer='true'] {
   background: linear-gradient(
     90deg,
-    currentColor 0%,
-    currentColor 35%,
-    rgba(148, 163, 184, 0.35) 50%,
-    currentColor 65%,
-    currentColor 100%
+    var(--tl-ink) 0%,
+    var(--tl-ink) 35%,
+    var(--tl-shine) 50%,
+    var(--tl-ink) 65%,
+    var(--tl-ink) 100%
   );
   background-size: 220% 100%;
   -webkit-background-clip: text;
   background-clip: text;
+  -webkit-text-fill-color: transparent;
   color: transparent;
   animation: tl-shimmer var(--tl-shimmer) linear infinite;
 }

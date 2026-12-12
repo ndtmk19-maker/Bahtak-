@@ -1,7 +1,7 @@
 // طبقة الذكاء الاصطناعي لفضاء المراجعة: تعيد استخدام محرك «بحثك» (fetchAiText) مع
 // تأريض بالمصادر، مخرجات JSON مُتحقق منها، تخزين مؤقت، حدّ للطلبات، وإعادة محاولة.
 import { fetchAiText } from '../../lib/aiEngine';
-import { getEffectiveGeminiKey, getSystemKeyOffset, isUsingSystemKey } from '../../lib/aiKeys';
+import { getEffectiveGeminiKey, getSystemKeyOffset, isUsingSystemKey, rotateSystemGeminiKey } from '../../lib/aiKeys';
 import { db, hashOf } from './db';
 import type { Lang } from '../types';
 
@@ -168,7 +168,7 @@ export async function aiJson<T>(
 }
 
 // ── متعدد الوسائط عبر Gemini: OCR للصور والخط اليدوي، وتفريغ تسجيلات المحاضرات ──
-const VISION_MODELS = ['gemini-3.5-flash', 'gemini-3.1-flash-lite', 'gemini-flash-lite-latest'];
+const VISION_MODELS = ['gemini-3.1-flash-lite', 'gemini-3.5-flash-lite', 'gemini-flash-lite-latest', 'gemini-3.5-flash'];
 
 export function canUseMultimodal(cfg: AiConfig) {
   return cfg.provider === 'gemini';
@@ -191,12 +191,23 @@ export async function aiMultimodal(
         contents: [{ parts: [{ inline_data: { mime_type: file.mime, data: file.base64 } }, { text: prompt }] }],
         generationConfig: { temperature: 0.1, maxOutputTokens: maxTokens },
       };
-      if (viaProxy) Object.assign(body, { model, stream: false, keyOffset: getSystemKeyOffset() });
+      if (viaProxy) {
+        rotateSystemGeminiKey();
+        Object.assign(body, { model, stream: false, keyOffset: getSystemKeyOffset() });
+      }
       const url = viaProxy
         ? window.location.protocol === 'capacitor:' ? 'https://www.bahtek.site/api/gemini' : '/api/gemini'
         : `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(key)}`;
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 16000);
       try {
-        const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+        const res = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+          signal: controller.signal,
+        });
+        clearTimeout(timer);
         if (!res.ok) {
           const j = await res.json().catch(() => ({}));
           throw new Error(`Gemini (${model}) [${res.status}]: ${j?.error?.message || res.statusText}`);
@@ -209,6 +220,7 @@ export async function aiMultimodal(
         if (text.trim()) return text;
         throw new Error('empty');
       } catch (e) {
+        clearTimeout(timer);
         lastErr = e;
         if (classify(e).kind === 'key') break;
       }
