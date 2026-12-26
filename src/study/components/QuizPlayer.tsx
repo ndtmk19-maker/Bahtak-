@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDown, ArrowLeft, ArrowUp, Check, Clock, Flag, RotateCcw, X } from 'lucide-react';
 import { Button } from '../../components/ui/Button';
 import { useStudy } from '../StudyContext';
-import { gradeObjective, gradeOpen, OBJECTIVE, QTYPE_LABEL, DIFF_LABEL } from '../lib/generators';
+import { gradeObjective, gradeOpen, OBJECTIVE, QTYPE_LABEL, DIFF_LABEL, rawAnswer } from '../lib/generators';
 import { uid } from '../lib/db';
 import type { Lang, Question, QuizMode, QuizSet } from '../types';
 import { card, cx, input, isRtl, Markdown, Notice, Pill, Working } from './ui';
@@ -50,7 +50,7 @@ export function QuizPlayer({ quiz, workspaceIdOf, onExit, onRef, lang }: { quiz:
   const record = (x: Question, r: Result, given: unknown) => {
     const ratio = r.max ? r.score / r.max : 0;
     log({ workspaceId: wsOf(x), kind: 'answer', concept: x.concept, correct: ratio, ms: Math.min(Date.now() - qStart.current, 10 * 60_000) });
-    if (ratio < 0.6) recordMistake(wsOf(x), x, typeof given === 'string' ? given : JSON.stringify(given ?? ''));
+    if (ratio < 0.6) recordMistake(wsOf(x), x, rawAnswer(given));
     else if (ratio === 1) resolveConcept(wsOf(x), x.concept);
   };
 

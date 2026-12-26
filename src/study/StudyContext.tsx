@@ -95,16 +95,22 @@ export function StudyProvider({ children }: { children: ReactNode }) {
 
   const persistFail = useCallback(() => ui.toast('تعذر الحفظ محلياً', { tone: 'error', description: 'قد تكون مساحة التخزين ممتلئة.' }), [ui]);
 
+  // نحدّث المرجع فوراً مع الحالة: من يقرأه بعد الحفظ مباشرة (مثل go بعد تحليل الدرس) يجب ألا يرى نسخة قديمة فيكتب فوق الجديدة
+  const applyStore = useCallback((fn: (s: StudyStore) => StudyStore) => {
+    storeRef.current = fn(storeRef.current);
+    setStore(storeRef.current);
+  }, []);
+
   const upsertMany = useCallback(
     <K extends CollectionName>(name: K, items: Item<K>[]) => {
       if (!items.length) return;
-      setStore((s) => {
+      applyStore((s) => {
         const ids = new Set(items.map((i) => (i as { id: string }).id));
         return { ...s, [name]: [...(s[name] as Item<K>[]).filter((x) => !ids.has((x as { id: string }).id)), ...items] };
       });
       db.putMany(name, items as unknown as { id: string }[]).catch(persistFail);
     },
-    [persistFail],
+    [applyStore, persistFail],
   );
   const upsert = useCallback(<K extends CollectionName>(name: K, item: Item<K>) => upsertMany(name, [item]), [upsertMany]);
 
@@ -112,10 +118,10 @@ export function StudyProvider({ children }: { children: ReactNode }) {
     (name: CollectionName, ids: string | string[]) => {
       const list = Array.isArray(ids) ? ids : [ids];
       const set = new Set(list);
-      setStore((s) => ({ ...s, [name]: (s[name] as { id: string }[]).filter((x) => !set.has(x.id)) }));
+      applyStore((s) => ({ ...s, [name]: (s[name] as { id: string }[]).filter((x) => !set.has(x.id)) }));
       db.deleteMany(name, list).catch(persistFail);
     },
-    [persistFail],
+    [applyStore, persistFail],
   );
 
   const removeWorkspace = useCallback(

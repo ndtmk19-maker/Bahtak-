@@ -36,7 +36,10 @@ export default function TutorTab() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chatId]);
-  useEffect(() => endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' }), [chat?.messages.length, stream]);
+  // الأقواس ضرورية: scrollIntoView تعيد Promise في المتصفحات الحديثة، وReact يعامل القيمة المُعادة كدالة تنظيف فينهار
+  useEffect(() => {
+    endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+  }, [chat?.messages.length, stream]);
 
   const send = async (q: string) => {
     if (!q.trim() || busy) return;

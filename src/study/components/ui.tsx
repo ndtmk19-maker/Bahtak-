@@ -272,7 +272,9 @@ export function Markdown({ text, onRef, className, dir }: { text: string; onRef?
       );
       continue;
     }
-    const para: string[] = [];
+    // السطر الأول يُستهلك دائماً: صف جدول لم يكتمل بثّه بعد (يبدأ بـ | ولا ينتهي بها) كان يوقف التقدم ويجمّد الصفحة
+    const para: string[] = [t];
+    i++;
     while (i < lines.length && lines[i].trim() && !/^(#{1,4}\s|\||\s*([-*•]|\d+[.)])\s)/.test(lines[i].trim())) {
       para.push(lines[i].trim());
       i++;

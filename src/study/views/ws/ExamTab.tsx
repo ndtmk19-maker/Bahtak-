@@ -4,7 +4,7 @@ import { Button } from '../../../components/ui/Button';
 import { useUI } from '../../../state/UIContext';
 import { useStudy, useWorkspaceData } from '../../StudyContext';
 import { useWs } from '../WorkspaceView';
-import { generateExam, gradeObjective, gradeOpen, QTYPE_LABEL } from '../../lib/generators';
+import { generateExam, gradeObjective, gradeOpen, QTYPE_LABEL, rawAnswer } from '../../lib/generators';
 import { uid } from '../../lib/db';
 import type { ExamAttempt, ExamPaper } from '../../types';
 import { AnswerInput, Feedback } from '../../components/QuizPlayer';
@@ -190,7 +190,7 @@ export function ExamRunner({ paper, onFinish, onCancel }: { paper: ExamPaper; on
       const r = results[q.id];
       const ratio = r.max ? r.score / r.max : 0;
       log({ workspaceId: paper.workspaceId, kind: 'exam', concept: q.concept, correct: ratio });
-      if (ratio < 0.5) recordMistake(paper.workspaceId, q, String(answers[q.id] ?? ''));
+      if (ratio < 0.5) recordMistake(paper.workspaceId, q, rawAnswer(answers[q.id]));
     });
     localStorage.removeItem(key);
     setGrading(false);
@@ -207,12 +207,12 @@ export function ExamRunner({ paper, onFinish, onCancel }: { paper: ExamPaper; on
   const mm = Math.floor(left / 60);
 
   return (
-    <div className="mx-auto max-w-3xl">
+    <div className="mx-auto w-full min-w-0 max-w-3xl">
       <div className="sticky top-12 z-10 mb-4 flex items-center gap-3 rounded-2xl border border-black/10 dark:border-white/10 bg-white/95 dark:bg-zinc-900/95 px-4 py-2.5 shadow-card backdrop-blur">
         <span className={cx('flex items-center gap-1.5 text-[1rem] font-bold tabular-nums', left < 300 && 'text-red-600 dark:text-red-400')}>
           <Clock className="size-4" /> {Math.floor(mm / 60) ? `${Math.floor(mm / 60)}:` : ''}{String(mm % 60).padStart(2, '0')}:{String(left % 60).padStart(2, '0')}
         </span>
-        <span className="flex-1 truncate text-[0.8rem] text-zinc-500">{paper.title}</span>
+        <span className="min-w-0 flex-1 truncate text-[0.8rem] text-zinc-500">{paper.title}</span>
         <Button size="sm" variant="ghost" onClick={async () => { if (await ui.confirm({ title: 'الخروج من الامتحان؟', message: 'إجاباتك محفوظة ويمكنك المتابعة لاحقاً، لكن الوقت يستمر بالعد.' })) onCancel(); }}>خروج</Button>
         <Button size="sm" variant="primary" onClick={async () => { if (await ui.confirm({ title: 'تسليم الورقة؟', message: 'لن تستطيع تعديل الإجابات بعد التسليم.', confirmLabel: 'تسليم' })) submit(false); }}>تسليم</Button>
       </div>
@@ -244,7 +244,7 @@ export function ExamReview({ paper, attempt, onBack, onRef }: { paper: ExamPaper
   const dir = isRtl(workspace!.lang) ? 'rtl' : 'ltr';
   const pass = attempt.score >= 10;
   return (
-    <div className="mx-auto max-w-3xl animate-rise">
+    <div className="mx-auto w-full min-w-0 max-w-3xl animate-rise">
       <div className={cx(card, 'p-6 text-center')}>
         <div className="text-[0.8rem] font-semibold text-zinc-500">{paper.title}</div>
         <div className="my-2 font-serif text-[3.2rem] leading-none font-bold tabular-nums">
