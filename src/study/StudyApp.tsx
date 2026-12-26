@@ -1,5 +1,5 @@
 import { lazy, Suspense, useMemo, type ReactNode } from 'react';
-import { BookOpen, CalendarDays, Gauge, Layers, Moon, NotebookPen, Trophy, Wand2 } from 'lucide-react';
+import { BookOpen, CalendarDays, ExternalLink, Gauge, Layers, Moon, NotebookPen, Trophy, Wand2 } from 'lucide-react';
 import { StudyProvider, useStudy, type StudyView } from './StudyContext';
 import { dueQueue } from './lib/srs';
 import { cx, Working } from './components/ui';
@@ -28,6 +28,27 @@ interface NavItem {
   icon: ReactNode;
   badge?: number;
   mobile?: boolean;
+}
+
+const STUDY_INSTAGRAM_URL = 'https://www.instagram.com/mohamed_bel160/';
+
+function InstagramIcon({ className }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+      aria-hidden="true"
+    >
+      <rect width="20" height="20" x="2" y="2" rx="5" ry="5" />
+      <path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z" />
+      <line x1="17.5" x2="17.51" y1="6.5" y2="6.5" />
+    </svg>
+  );
 }
 
 function Shell() {
@@ -80,13 +101,51 @@ function Shell() {
             </button>
           ))}
         </nav>
-        <p className="mt-auto px-2 text-[0.68rem] leading-relaxed text-zinc-500">
+        <a
+          href={STUDY_INSTAGRAM_URL}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="mt-4 flex items-center gap-2.5 rounded-xl border border-black/10 dark:border-white/10 bg-zinc-50 dark:bg-zinc-900/70 px-3 py-2.5 text-start transition hover:border-pink-500/40 hover:bg-pink-500/5"
+        >
+          <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-gradient-to-tr from-amber-500 via-pink-500 to-purple-600 text-white">
+            <InstagramIcon className="size-4" />
+          </span>
+          <span className="min-w-0 flex-1 leading-tight">
+            <span className="block truncate text-[0.78rem] font-bold text-zinc-900 dark:text-zinc-100">
+              دروس وملخصات
+            </span>
+            <span className="block truncate text-[0.66rem] text-zinc-500" dir="ltr">
+              @mohamed_bel160
+            </span>
+          </span>
+          <ExternalLink className="size-3.5 shrink-0 text-zinc-400" />
+        </a>
+        <p className="mt-auto px-2 pt-3 text-[0.68rem] leading-relaxed text-zinc-500">
           دروسك ونتائجك محفوظة على هذا الجهاز فقط. لا تُرسل إلا المقاطع اللازمة إلى مزود الذكاء الاصطناعي عند الطلب.
         </p>
       </aside>
 
       <main className="scroll-thin relative min-h-0 flex-1 overflow-y-auto pb-24 lg:pb-10">
         <div className="mx-auto w-full max-w-6xl px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
+          <a
+            href={STUDY_INSTAGRAM_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="no-print mb-4 flex items-center gap-2.5 rounded-xl border border-black/10 dark:border-white/10 bg-zinc-50 dark:bg-zinc-900/70 px-3 py-2.5 transition hover:border-pink-500/40 lg:hidden"
+          >
+            <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-gradient-to-tr from-amber-500 via-pink-500 to-purple-600 text-white">
+              <InstagramIcon className="size-4" />
+            </span>
+            <span className="min-w-0 flex-1 leading-tight">
+              <span className="block truncate text-[0.8rem] font-bold text-zinc-900 dark:text-zinc-100">
+                حساب دروس وملخصات
+              </span>
+              <span className="block truncate text-[0.68rem] text-zinc-500" dir="ltr">
+                @mohamed_bel160
+              </span>
+            </span>
+            <ExternalLink className="size-4 shrink-0 text-zinc-400" />
+          </a>
           {!ready ? (
             <Working label="فتح فضاء المراجعة…" />
           ) : (
