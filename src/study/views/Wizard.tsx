@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import {
-  ArrowLeft, ArrowRight, BookOpen, BrainCircuit, Camera, Check, ClipboardCheck, FileText, FileUp, GraduationCap, KeyRound, Layers,
+  ArrowLeft, ArrowRight, BookOpen, BrainCircuit, Camera, Check, ClipboardCheck, ExternalLink, FileText, FileUp, GraduationCap, KeyRound, Layers,
   ListChecks, Loader2, MessageCircle, Network, PenLine, Plus, Printer, RotateCcw, ScrollText, Sparkles, SquareCheck, Timer, Type, Upload, Wand2, X, Zap,
   type LucideIcon,
 } from 'lucide-react';
@@ -483,6 +483,45 @@ function StepInput({ onAnalyzed }: { onAnalyzed: () => void }) {
           </div>
         </div>
       )}
+
+      <a
+        href="https://www.instagram.com/mohamed_bel160/"
+        target="_blank"
+        rel="noopener noreferrer"
+        className={cx(
+          card,
+          'group flex items-center gap-3.5 px-4 py-3.5 text-start transition hover:border-pink-500/40 hover:bg-pink-500/[0.04]'
+        )}
+      >
+        <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-gradient-to-tr from-amber-500 via-pink-500 to-purple-600 text-white shadow-sm">
+          <svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            className="size-5"
+            aria-hidden="true"
+          >
+            <rect width="20" height="20" x="2" y="2" rx="5" ry="5" />
+            <path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z" />
+            <line x1="17.5" x2="17.51" y1="6.5" y2="6.5" />
+          </svg>
+        </span>
+        <span className="min-w-0 flex-1 leading-snug">
+          <span className="block text-[0.88rem] font-bold text-zinc-900 dark:text-zinc-100">
+            تريد دروساً وملخصات جاهزة؟
+          </span>
+          <span className="block text-[0.74rem] text-zinc-500">
+            تجد دروساً وملخصات مفيدة في حساب إنستغرام{' '}
+            <span className="font-semibold text-zinc-700 dark:text-zinc-300" dir="ltr">
+              @mohamed_bel160
+            </span>
+          </span>
+        </span>
+        <ExternalLink className="size-4 shrink-0 text-zinc-400 transition group-hover:text-pink-500" />
+      </a>
     </div>
   );
 }
