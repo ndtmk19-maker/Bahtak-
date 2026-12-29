@@ -2,13 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   BarChart3,
-  Check,
-  ChevronDown,
-  ChevronUp,
   Clock,
   CloudCheck,
-  Copy,
-  Database,
   Download,
   FileDown,
   FileText,
@@ -34,36 +29,29 @@ import { Button } from '../ui/Button';
 import { AndroidIcon } from '../ui/BrandIcons';
 import { useUI } from '../../state/UIContext';
 import {
+  checkAdminPassword,
   FUTURE_SKEW_TOLERANCE_MS,
   getAnalyticsStats,
   subscribeToAnalyticsUpdates,
-  SUPABASE_RESEARCH_LOGS_SQL,
   type AnalyticsStats,
 } from '../../lib/analytics';
 import { getEstimatedServerNowMs } from '../../lib/supabase';
 
-const ADMIN_PASSWORD = '1919';
-const AUTH_STORAGE_KEY = 'bahtak_admin_auth_token';
 const AUTO_REFRESH_INTERVAL_MS = 10_000;
 
 export function AdminDashboardModal() {
   const { adminModalOpen, setAdminModalOpen, toast } = useUI();
-  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(() => {
-    try {
-      return sessionStorage.getItem(AUTH_STORAGE_KEY) === ADMIN_PASSWORD;
-    } catch {
-      return false;
-    }
-  });
+  // كلمة السر تبقى في ذاكرة الصفحة فقط، وتتحقق منها قاعدة البيانات
+  const passwordRef = useRef('');
+  const [isAuthenticated, setIsAuthenticated] = useState(false);
 
   const [passwordInput, setPasswordInput] = useState('');
-  const [authError, setAuthError] = useState(false);
+  const [authError, setAuthError] = useState('');
+  const [checking, setChecking] = useState(false);
   const [stats, setStats] = useState<AnalyticsStats | null>(null);
   const [loading, setLoading] = useState(false);
   const [lastUpdatedAt, setLastUpdatedAt] = useState<number | null>(null);
   const [, setClockTick] = useState(0);
-  const [copiedSql, setCopiedSql] = useState(false);
-  const [showSqlGuide, setShowSqlGuide] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [filterType, setFilterType] = useState<string>('all');
 
@@ -81,7 +69,7 @@ export function AdminDashboardModal() {
     const reqId = ++requestSeqRef.current;
     if (!silent) setLoading(true);
     try {
-      const data = await getAnalyticsStats();
+      const data = await getAnalyticsStats(passwordRef.current);
       if (reqId === requestSeqRef.current) {
         setStats(data);
         setLastUpdatedAt(data.serverNowMs || getEstimatedServerNowMs());
@@ -141,42 +129,35 @@ export function AdminDashboardModal() {
     };
   }, [adminModalOpen, isAuthenticated, loadStats]);
 
-  const handleLogin = (e?: React.FormEvent) => {
+  const handleLogin = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
-    if (passwordInput.trim() === ADMIN_PASSWORD) {
+    if (!passwordInput || checking) return;
+    setChecking(true);
+    const access = await checkAdminPassword(passwordInput);
+    setChecking(false);
+    if (access === 'ok') {
+      passwordRef.current = passwordInput;
       setIsAuthenticated(true);
-      setAuthError(false);
-      try {
-        sessionStorage.setItem(AUTH_STORAGE_KEY, ADMIN_PASSWORD);
-      } catch {}
+      setAuthError('');
       setPasswordInput('');
       toast('تم تسجيل الدخول للوحة الإدارة بنجاح', { tone: 'success' });
-    } else {
-      setAuthError(true);
+      return;
+    }
+    if (access === 'denied') {
       setPasswordInput('');
+      setAuthError('كلمة السر غير صحيحة. حاول مرة أخرى.');
+    } else if (access === 'not_ready') {
+      setAuthError('اللوحة غير مفعّلة بعد. شغّل ملف secure-research-logs.sql في Supabase أولًا.');
+    } else {
+      setAuthError('تعذر الاتصال بقاعدة البيانات. تحقق من الإنترنت ثم أعد المحاولة.');
     }
   };
 
   const handleLogout = () => {
+    passwordRef.current = '';
+    setStats(null);
     setIsAuthenticated(false);
-    try {
-      sessionStorage.removeItem(AUTH_STORAGE_KEY);
-    } catch {}
     toast('تم قفل لوحة الإدارة', { tone: 'info' });
-  };
-
-  const handleCopySql = async () => {
-    try {
-      await navigator.clipboard.writeText(SUPABASE_RESEARCH_LOGS_SQL);
-      setCopiedSql(true);
-      toast('تم نسخ كود SQL بنجاح', {
-        description: 'الصقه في SQL Editor في حسابك في Supabase واضغط Run.',
-        tone: 'success',
-      });
-      setTimeout(() => setCopiedSql(false), 4000);
-    } catch {
-      toast('تعذر نسخ الكود تلقائياً', { tone: 'error' });
-    }
   };
 
   const handleClearLocal = () => {
@@ -259,24 +240,25 @@ export function AdminDashboardModal() {
               <KeyRound className="size-8" />
             </span>
             <h3 className="font-serif text-xl font-bold text-zinc-900 dark:text-white">
-              أدخل رمز المرور السري
+              أدخل كلمة سر الإدارة
             </h3>
             <p className="mt-1 max-w-sm text-xs text-zinc-500 dark:text-zinc-400">
-              يرجى إدخال الرمز السري المكون من 4 أرقام الذي حددته للدخول إلى لوحة المتابعة.
+              كلمة السر التي حددتها في Supabase للدخول إلى لوحة المتابعة.
             </p>
 
             <div className="mt-6 w-full max-w-xs">
               <input
                 data-autofocus
                 type="password"
-                maxLength={8}
+                autoComplete="current-password"
+                aria-label="كلمة سر الإدارة"
                 value={passwordInput}
                 onChange={(e) => {
                   setPasswordInput(e.target.value);
-                  setAuthError(false);
+                  setAuthError('');
                 }}
-                placeholder="• • • •"
-                className={`w-full text-center text-2xl font-mono tracking-[0.5em] py-3.5 rounded-2xl border bg-black/[0.02] dark:bg-white/[0.04] text-zinc-900 dark:text-white outline-none transition ${
+                placeholder="••••••••"
+                className={`w-full text-center text-lg font-mono py-3.5 rounded-2xl border bg-black/[0.02] dark:bg-white/[0.04] text-zinc-900 dark:text-white outline-none transition ${
                   authError
                     ? 'border-red-500 focus:ring-2 focus:ring-red-500/20'
                     : 'border-black/15 dark:border-white/15 focus:border-zinc-900 dark:focus:border-white focus:ring-2 focus:ring-black/5'
@@ -284,7 +266,7 @@ export function AdminDashboardModal() {
               />
               {authError && (
                 <p className="mt-2 text-xs font-semibold text-red-600 dark:text-red-400 animate-rise">
-                  رمز المرور غير صحيح. يرجى المحاولة مرة أخرى.
+                  {authError}
                 </p>
               )}
             </div>
@@ -296,7 +278,7 @@ export function AdminDashboardModal() {
                 type="submit"
                 className="flex-1 justify-center !rounded-2xl !py-3.5"
               >
-                دخول اللوحة ➔
+                {checking ? 'جارٍ التحقق…' : 'دخول اللوحة ➔'}
               </Button>
               <Button
                 variant="ghost"
@@ -331,10 +313,10 @@ export function AdminDashboardModal() {
                     }`}
                   >
                     <span className={`size-1.5 rounded-full ${stats?.isCloudSynced ? 'bg-emerald-500 animate-pulse' : 'bg-amber-500'}`} />
-                    {stats?.isCloudSynced ? 'مزامنة حية مع Supabase' : 'تخزين محلي (يتطلب كود SQL)'}
+                    {stats?.isCloudSynced ? 'مزامنة حية مع Supabase' : 'تعذر الاتصال، سجل هذا الجهاز فقط'}
                   </span>
                   {lastUpdatedAt && (
-                    <span className="text-[0.65rem] text-zinc-400 font-mono" title="يتم التحديث تلقائياً كل 10 ثوانٍ وفور وصول أحداث جديدة">
+                    <span className="text-[0.65rem] text-zinc-400 font-mono" title="يتم التحديث تلقائياً كل 10 ثوانٍ">
                       آخر تحديث: {formatExactSeconds(lastUpdatedAt)}
                     </span>
                   )}
@@ -554,49 +536,6 @@ export function AdminDashboardModal() {
                   </div>
                 </div>
               </div>
-            </div>
-
-            {/* بطاقة إرشاد تفعيل الحفظ السحابي في Supabase */}
-            <div className="rounded-2xl border border-black/10 dark:border-white/10 bg-black/[0.015] dark:bg-white/[0.02] p-4">
-              <button
-                type="button"
-                onClick={() => setShowSqlGuide((v) => !v)}
-                className="flex w-full items-center justify-between text-right cursor-pointer"
-              >
-                <div className="flex items-center gap-2">
-                  <Database className="size-4 text-zinc-700 dark:text-zinc-300" />
-                  <span className="font-bold text-xs sm:text-sm text-zinc-900 dark:text-white">
-                    تفعيل الحفظ السحابي الدائم في Supabase (بنقرة واحدة)
-                  </span>
-                </div>
-                {showSqlGuide ? <ChevronUp className="size-4 text-zinc-400" /> : <ChevronDown className="size-4 text-zinc-400" />}
-              </button>
-
-              {showSqlGuide && (
-                <div className="mt-3 pt-3 border-t border-black/10 dark:border-white/10 text-xs leading-relaxed text-zinc-600 dark:text-zinc-400 animate-rise">
-                  <p>
-                    لتخزين كل الزيارات والبحوث في قاعدة بيانات Supabase مدى الحياة حتى تراها من أي جهاز في العالم:
-                  </p>
-                  <ol className="mt-2 list-decimal list-inside space-y-1">
-                    <li>افتح حسابك في <a href="https://supabase.com/dashboard" target="_blank" rel="noopener noreferrer" className="font-bold underline text-zinc-900 dark:text-white">Supabase Dashboard</a> وافتح مشروعك.</li>
-                    <li>اضغط على <strong>SQL Editor</strong> من القائمة الجانبية.</li>
-                    <li>انسخ كود الـ SQL أدناه، الصقه واضغط على زر <strong>Run</strong> الأخضر.</li>
-                  </ol>
-
-                  <div className="mt-3 flex items-center justify-between gap-2 rounded-xl bg-black/5 dark:bg-white/5 p-2.5 font-mono text-[0.7rem]">
-                    <span className="truncate">CREATE TABLE IF NOT EXISTS public.research_logs...</span>
-                    <Button
-                      variant="primary"
-                      size="sm"
-                      icon={copiedSql ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
-                      onClick={handleCopySql}
-                      className="shrink-0 !rounded-lg !py-1 !px-2.5 !text-xs"
-                    >
-                      {copiedSql ? 'تم النسخ!' : 'نسخ كود SQL'}
-                    </Button>
-                  </div>
-                </div>
-              )}
             </div>
 
             {/* سجل العمليات الحية ومواضيع البحوث */}

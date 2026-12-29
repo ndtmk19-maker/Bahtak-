@@ -174,31 +174,41 @@ export interface AnalyticsStats {
   };
 }
 
-async function fetchExactCloudCount(
-  column: 'event_type' | 'device',
-  value: string,
-): Promise<number | null> {
+interface AdminStatsPayload {
+  ok: boolean;
+  events?: ResearchEvent[];
+  counts?: Record<string, number>;
+  devices?: Record<string, number>;
+}
+
+export type AdminAccess = 'ok' | 'denied' | 'not_ready' | 'offline';
+
+/** القراءة تمر عبر دالة في قاعدة البيانات تتحقق من كلمة السر؛ الجدول نفسه مغلق أمام الزوار */
+async function fetchAdminStats(
+  password: string,
+): Promise<{ access: AdminAccess; payload: AdminStatsPayload | null }> {
+  if (!isSupabaseConfigured) return { access: 'offline', payload: null };
   try {
-    const { count, error } = await supabase
-      .from('research_logs')
-      .select('id', { count: 'exact', head: true })
-      .eq(column, value);
-    if (error || typeof count !== 'number') return null;
-    return count;
+    const { data, error } = await supabase.rpc('admin_research_stats', { p_password: password });
+    if (error) {
+      // PGRST202: لم يُشغَّل ملف supabase/secure-research-logs.sql بعد
+      return { access: error.code === 'PGRST202' ? 'not_ready' : 'offline', payload: null };
+    }
+    const payload = data as AdminStatsPayload | null;
+    return payload?.ok ? { access: 'ok', payload } : { access: 'denied', payload: null };
   } catch {
-    return null;
+    return { access: 'offline', payload: null };
   }
 }
 
-function getEventDedupKey(ev: ResearchEvent): string {
-  if (ev.id) return `id:${ev.id}`;
-  return `${ev.event_type}|${ev.topic || ''}|${ev.created_at}`;
+export async function checkAdminPassword(password: string): Promise<AdminAccess> {
+  return (await fetchAdminStats(password)).access;
 }
 
 /**
  * جلب جميع الإحصائيات المسجلة من Supabase (إجماليات دقيقة عبر كل السجلات) مع فرز زمني مضبوط بتوقيت الخادم
  */
-export async function getAnalyticsStats(): Promise<AnalyticsStats> {
+export async function getAnalyticsStats(password: string): Promise<AnalyticsStats> {
   let events: ResearchEvent[] = [];
   let isCloudSynced = false;
   let cloudCounts: {
@@ -215,84 +225,26 @@ export async function getAnalyticsStats(): Promise<AnalyticsStats> {
     desktop: number | null;
   } | null = null;
 
-  // 1. محاولة الجلب والعدّ الدقيق من Supabase
-  if (isSupabaseConfigured) {
-    try {
-      const [
-        recentRes,
-        visit,
-        generate,
-        export_pdf,
-        export_word,
-        export_pptx,
-        download_apk,
-        study_lesson,
-        study_generate,
-        ios,
-        android,
-        desktop,
-      ] = await Promise.all([
-        supabase
-          .from('research_logs')
-          .select('*')
-          .order('created_at', { ascending: false })
-          .limit(RECENT_LOG_LIMIT),
-        fetchExactCloudCount('event_type', 'visit'),
-        fetchExactCloudCount('event_type', 'generate'),
-        fetchExactCloudCount('event_type', 'export_pdf'),
-        fetchExactCloudCount('event_type', 'export_word'),
-        fetchExactCloudCount('event_type', 'export_pptx'),
-        fetchExactCloudCount('event_type', 'download_apk'),
-        fetchExactCloudCount('event_type', 'study_lesson'),
-        fetchExactCloudCount('event_type', 'study_generate'),
-        fetchExactCloudCount('device', 'iOS'),
-        fetchExactCloudCount('device', 'Android'),
-        fetchExactCloudCount('device', 'Desktop'),
-      ]);
-
-      if (!recentRes.error && Array.isArray(recentRes.data)) {
-        events = recentRes.data as ResearchEvent[];
-        isCloudSynced = true;
-        cloudCounts = {
-          visit,
-          generate,
-          export_pdf,
-          export_word,
-          export_pptx,
-          download_apk,
-          study_lesson,
-          study_generate,
-          ios,
-          android,
-          desktop,
-        };
-
-        // إذا امتلأ الحد الأقصى بأحداث ذات ساعة جهاز متقدمة، نجلب أحدث الأحداث ضمن توقيت الخادم الفعلي
-        const syncNowMs = getEstimatedServerNowMs();
-        const cutoffIso = new Date(syncNowMs + FUTURE_SKEW_TOLERANCE_MS).toISOString();
-        const futureRowsCount = events.filter(
-          (ev) => parseTimestampMs(ev.created_at) > syncNowMs + FUTURE_SKEW_TOLERANCE_MS,
-        ).length;
-
-        if (futureRowsCount > 0 && events.length >= RECENT_LOG_LIMIT) {
-          const { data: normalBackfill, error: backfillErr } = await supabase
-            .from('research_logs')
-            .select('*')
-            .lte('created_at', cutoffIso)
-            .order('created_at', { ascending: false })
-            .limit(RECENT_LOG_LIMIT);
-          if (!backfillErr && Array.isArray(normalBackfill)) {
-            const mergedMap = new Map<string, ResearchEvent>();
-            for (const row of [...(normalBackfill as ResearchEvent[]), ...events]) {
-              mergedMap.set(getEventDedupKey(row), row);
-            }
-            events = Array.from(mergedMap.values());
-          }
-        }
-      }
-    } catch {
-      isCloudSynced = false;
-    }
+  // 1. جلب آخر السجلات والإجماليات الدقيقة بعد التحقق من كلمة السر في قاعدة البيانات
+  const { payload } = await fetchAdminStats(password);
+  if (payload) {
+    const counts = payload.counts ?? {};
+    const deviceCounts = payload.devices ?? {};
+    events = payload.events ?? [];
+    isCloudSynced = true;
+    cloudCounts = {
+      visit: counts.visit ?? 0,
+      generate: counts.generate ?? 0,
+      export_pdf: counts.export_pdf ?? 0,
+      export_word: counts.export_word ?? 0,
+      export_pptx: counts.export_pptx ?? 0,
+      download_apk: counts.download_apk ?? 0,
+      study_lesson: counts.study_lesson ?? 0,
+      study_generate: counts.study_generate ?? 0,
+      ios: deviceCounts.iOS ?? 0,
+      android: deviceCounts.Android ?? 0,
+      desktop: deviceCounts.Desktop ?? 0,
+    };
   }
 
   const referenceNowMs = getEstimatedServerNowMs();
@@ -447,7 +399,7 @@ export async function getAnalyticsStats(): Promise<AnalyticsStats> {
 }
 
 /**
- * الاشتراك في التحديثات الحية للإحصائيات عبر Supabase Realtime + التبويبات المحلية
+ * الاشتراك في تحديثات هذا المتصفح. أحداث بقية الزوار تصل مع التحديث الدوري للوحة
  */
 export function subscribeToAnalyticsUpdates(onChange: () => void): () => void {
   const cleanups: Array<() => void> = [];
@@ -465,25 +417,6 @@ export function subscribeToAnalyticsUpdates(onChange: () => void): () => void {
     });
   }
 
-  if (isSupabaseConfigured) {
-    try {
-      const channel = supabase
-        .channel(`research_logs_live_${Math.random().toString(36).slice(2, 8)}`)
-        .on(
-          'postgres_changes',
-          { event: 'INSERT', schema: 'public', table: 'research_logs' },
-          () => onChange(),
-        )
-        .subscribe();
-
-      cleanups.push(() => {
-        void supabase.removeChannel(channel);
-      });
-    } catch {
-      /* تجاهل إذا لم يكن Realtime مفعلاً */
-    }
-  }
-
   return () => {
     for (const fn of cleanups) {
       try {
@@ -494,25 +427,3 @@ export function subscribeToAnalyticsUpdates(onChange: () => void): () => void {
     }
   };
 }
-
-/**
- * كود SQL لإنشاء جدول research_logs في Supabase
- */
-export const SUPABASE_RESEARCH_LOGS_SQL = `-- كود تفعيل جدول إحصائيات بحثك في Supabase
--- افتح حسابك في https://supabase.com ➔ ادخل مشروعك ➔ SQL Editor ➔ الصق هذا الكود واضغط Run
-
-CREATE TABLE IF NOT EXISTS public.research_logs (
-    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    event_type TEXT NOT NULL,
-    topic TEXT,
-    pages_count INT DEFAULT 0,
-    university TEXT,
-    device TEXT,
-    created_at TIMESTAMPTZ DEFAULT NOW()
-);
-
--- تفعيل سياسة الأمان للقراءة والكتابة
-ALTER TABLE public.research_logs ENABLE ROW LEVEL SECURITY;
-CREATE POLICY "Allow public insert" ON public.research_logs FOR INSERT WITH CHECK (true);
-CREATE POLICY "Allow public select" ON public.research_logs FOR SELECT USING (true);
-`;

@@ -606,9 +606,6 @@ function MoreMenu({
               <span className="text-xs">🔒</span>
               لوحة الإحصائيات السرية
             </span>
-            <span className="rounded bg-black/5 dark:bg-white/10 px-1.5 py-0.5 font-mono text-[0.62rem] text-zinc-600 dark:text-zinc-300">
-              1919
-            </span>
           </button>
         </div>
       )}
