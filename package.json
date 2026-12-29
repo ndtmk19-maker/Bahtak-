@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vite build && node scripts/build-updates.mjs",
+    "build": "vite build && node scripts/service-pages.mjs && node scripts/build-updates.mjs",
     "preview": "vite preview",
     "cap:sync": "npm run build && node scripts/sync-android.mjs",
     "cap:open": "npx cap open android",

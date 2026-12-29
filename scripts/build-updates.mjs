@@ -19,6 +19,8 @@ const isExcluded = (relPosix) => {
   const name = path.posix.basename(relPosix);
   if (EXCLUDED_NAMES.has(name)) return true;
   if (relPosix.endsWith('.mp4')) return true;
+  // صفحات الويب العامة لا يحتاجها تطبيق الأندرويد، فلا نثقل بها حزمة التحديث
+  if (/^(services|research|slides|exams|privacy)\//.test(relPosix)) return true;
   if (relPosix === 'updates' || relPosix.startsWith('updates/')) return true;
   if (relPosix === 'assets/univ_logos' || relPosix.startsWith('assets/univ_logos/')) return true;
   return false;

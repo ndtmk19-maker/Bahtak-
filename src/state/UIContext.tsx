@@ -64,9 +64,17 @@ interface UIApi {
 
 const Ctx = createContext<UIApi | null>(null);
 
+/** صفحات الخدمات (/research و/slides و/exams) تفتح الأداة مباشرة عبر ?start= */
+function readStartProduct(): Product | null {
+  if (typeof window === 'undefined') return null;
+  const v = new URLSearchParams(window.location.search).get('start');
+  return v === 'research' || v === 'slides' || v === 'study' ? v : null;
+}
+
 export function UIProvider({ children }: { children: ReactNode }) {
-  const [showLanding, setShowLanding] = useState<boolean>(true);
+  const [showLanding, setShowLanding] = useState<boolean>(() => !readStartProduct());
   const [viewMode, setViewModeState] = useState<ViewMode>(() => {
+    if (readStartProduct() === 'research') return 'wizard';
     try {
       const explicit = localStorage.getItem('bahtak_view_mode');
       if (explicit === 'classic' || explicit === 'wizard') return explicit;
@@ -77,6 +85,8 @@ export function UIProvider({ children }: { children: ReactNode }) {
   });
   const [wizardStep, setWizardStep] = useState<number>(1);
   const [product, setProductState] = useState<Product>(() => {
+    const start = readStartProduct();
+    if (start) return start;
     try {
       const saved = localStorage.getItem('bahtak_product');
       return saved === 'slides' || saved === 'study' ? saved : 'research';

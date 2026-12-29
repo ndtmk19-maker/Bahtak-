@@ -10,6 +10,7 @@
 
 import { type ReactNode, useEffect, useRef } from "react";
 import { motion } from "framer-motion";
+import { Capacitor } from "@capacitor/core";
 import { Download } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { MetallicButton } from "./metallic-button";
@@ -531,6 +532,17 @@ export function BackgroundPaths({
 
           {/* التذييل مع حقوق المطور وتحميل نسخة الأندرويد بتصميم متناسق مع الخلفية */}
           <footer className="relative z-10 w-full border-t border-black/5 dark:border-white/5 bg-white/50 dark:bg-zinc-950/50 backdrop-blur-md px-6 py-4 sm:px-10">
+            {/* روابط صفحات الخدمات، وعبرها يصل إليها محرك البحث. لا تظهر داخل تطبيق الأندرويد */}
+            {!Capacitor.isNativePlatform() && (
+              <nav
+                aria-label="خدمات بحثك"
+                className="container mx-auto mb-3 flex flex-wrap items-center justify-center sm:justify-start gap-x-5 text-[0.8rem] font-semibold text-zinc-700 dark:text-zinc-300"
+              >
+                <a href="/research" className="py-2 underline-offset-4 hover:underline">إعداد بحث جامعي</a>
+                <a href="/slides" className="py-2 underline-offset-4 hover:underline">عروض PowerPoint</a>
+                <a href="/exams" className="py-2 underline-offset-4 hover:underline">مساعد الامتحانات</a>
+              </nav>
+            )}
             <div className="container mx-auto flex flex-col sm:flex-row items-center justify-between gap-4 text-[0.8rem]">
               {/* حقوق المطور والانستغرام */}
               <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2.5 text-zinc-600 dark:text-zinc-400">

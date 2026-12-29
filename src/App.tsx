@@ -115,6 +115,13 @@ function AppContent() {
       setAdminModalOpen(true);
     }
 
+    // بعد فتح الأداة من صفحة خدمة، نزيل ?start حتى يعود التحديث إلى السلوك المعتاد
+    if (urlParams.has('start')) {
+      urlParams.delete('start');
+      const rest = urlParams.toString();
+      window.history.replaceState(null, '', window.location.pathname + (rest ? `?${rest}` : '') + window.location.hash);
+    }
+
     // تسجيل الزيارة مرة واحدة في الجلسة
     const sessionKey = 'bahtak_session_tracked';
     if (!sessionStorage.getItem(sessionKey)) {
